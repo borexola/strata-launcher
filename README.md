@@ -26,6 +26,7 @@ The pictures use a stand-in for Strata. Every name and number in them is made up
 - **App**: open at sign-in (off by default), update check, light or dark colours.
 - **Strata updates**: it looks once a day for a newer Strata and can run Strata's own updater for you.
 - It asks you before a start that would download a model, and before any update.
+- **Basalt** instead of Strata, if you choose it: the window then starts, stops and watches Basalt. See below.
 
 ## Install
 
@@ -68,6 +69,32 @@ in Strata. Then change what you want on **Settings** and press **Start**.
 
 A setting left on **Strata's default** adds no flag, so Strata decides.
 
+## Basalt instead of Strata
+
+The launcher can look after a Basalt server instead. Strata stays the default; nothing changes until you switch.
+
+1. On the **Setup** tab, under **Server**, choose **Basalt**. The choice is saved at once.
+2. Choose how Basalt is started:
+   - **As a systemd user service** (Linux): type its name, for example `basalt.service`, and press
+     **Fill in from the service**. That reads the service's own file and fills in Basalt's folder, config file,
+     API-key file and log.
+   - **With a command the launcher runs**: choose Basalt's program folder (the one with `bin/basalt`), its config
+     file and its API-key file. The launcher runs `bin/basalt serve --config … --api-key-file …`, or the command
+     line you type yourself.
+3. Press **Save**, then **Start**. Start waits until Basalt has loaded its model and shows how far it is.
+
+**Start**, **Restart** and **Stop** then act on Basalt: `systemctl --user start|restart|stop` for a service; for a
+command, Stop ends the Basalt program that serves on the port. Basalt's port comes from its config file. Its
+figures fill the Performance tab, and its messages the Log tab. The launcher reads Basalt's API key from the key
+file for that, and for **Copy API key**; the key is never shown or written to a log.
+
+The window always says which server answers on the port. When it is not the one the launcher is set to, Start and
+Stop leave it alone and say so: Strata is not started while Basalt holds the port, and Basalt not while Strata does.
+To switch, stop the one that runs, choose the other under **Server**, and press Start.
+
+The Settings tab is for Strata's start, so it is greyed out while Basalt is chosen: Basalt takes its settings from
+its config file. The launcher does not contain Basalt; it runs the Basalt you installed.
+
 ## Update and uninstall
 
 - **Update Strata itself:** on the Setup tab, **Check for Strata updates** asks Strata's own updater
@@ -103,7 +130,9 @@ or hide settings in your own `options.json`. See [docs/CUSTOMIZE.md](docs/CUSTOM
   only while Strata runs.
 - The plain sentences in the Log follow the wording of Strata engine 0.1.x. Other lines still show under
   **Engine details**.
-- **Stop** runs `strata launch --stop`. One window per person. No tray icon.
+- **Stop** runs `strata launch --stop` (for Basalt: see above). One window per person. No tray icon.
+- Basalt was tested end to end against a stand-in on Linux. With the real Basalt only reading its status and its
+  files was tried, not Start or Stop. A Basalt started by a command was not tried on Windows.
 
 ## More
 

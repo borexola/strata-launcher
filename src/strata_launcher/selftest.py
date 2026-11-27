@@ -5,7 +5,8 @@ the launcher ever runs more than a few programs at once, if threads or programs 
 come faster than once a second.
 
 It only runs against the stand-in for Strata (tools/fake_strata), never against a real Strata: it presses Start and
-Stop, and that must not load or unload anybody's model.
+Stop, and that must not load or unload anybody's model. With Basalt chosen it only runs against the stand-in Basalt
+(tools/fake_basalt) and, for a systemd service, the stand-in systemctl; it then also presses Restart.
 """
 
 from __future__ import annotations
@@ -17,7 +18,8 @@ import time
 
 import psutil
 
-from . import command, paths
+from . import basalt, command, paths
+from .metrics import live_state
 from .proc import Runner
 
 MOST_PROGRAMS_AT_ONCE = 3        # for example: the long-running card reader, one strata command, one status question
@@ -51,11 +53,22 @@ def run(seconds: float = 6.0) -> int:
 
     app, win = ui_app.create([sys.argv[0]], single=False)
     cfg = win.cfg
-    if not cfg.get("strata_command"):
+    on_basalt = cfg.get("server") == "basalt"
+    if on_basalt:
+        b = cfg["basalt"]
+        probe = (basalt.systemctl() if b["how"] == "systemd" else (basalt.direct_command(cfg) or ["basalt"])[:1]) + ["--version"]
+        _code, version = Runner().capture(probe, timeout=30)
+        if "stand-in" not in version:
+            out("REFUSED: the launcher is set to Basalt, and " + ("systemctl" if b["how"] == "systemd" else "its program") +
+                " is not the stand-in for tests. The self-test presses Start and Stop, so it never runs against a real Basalt "
+                "or the real systemd. (Set STRATA_LAUNCHER_SYSTEMCTL to tools/fake_basalt/bin/systemctl.)")
+            finish_report()
+            return 2
+    elif not cfg.get("strata_command"):
         out("FAIL: no strata command is set. Point the settings folder at the stand-in first.")
         finish_report()
         return 2
-    _code, version = Runner().capture(command.version_command(cfg["strata_command"]), timeout=30)
+    _code, version = Runner().capture(command.version_command(cfg["strata_command"]), timeout=30) if cfg.get("strata_command") else (0, "stand-in")
     if "stand-in" not in version:
         out("REFUSED: the strata command is not the stand-in for tests. The self-test presses Start and Stop, "
             "so it never runs against a real Strata.")
@@ -98,7 +111,8 @@ def run(seconds: float = 6.0) -> int:
             out(f"RUNAWAY: threads {threading.active_count()}, helper programs {len(children())}. Ending at once.")
             finish_report()
             os._exit(3)
-        age, up = now - state["t"], bool(win.sample.get("health"))
+        age = now - state["t"]
+        up = live_state(win.sample)["kind"] in ("idle", "busy") if win.sample else False      # answers and has its model loaded
         s = state["step"]
         if s == "warm-up" and age > 2.5:
             out(f"before | {counts()}")
@@ -116,6 +130,12 @@ def run(seconds: float = 6.0) -> int:
         elif s == "starting" and win.busy is None and not up and age > 20:
             problems.append("the server never answered after Start")
             step("settle")
+        elif s == "restarting" and win.busy is None and up and age > 1:
+            out(f"ready again after Restart, {age:.1f} s | {counts()}")
+            step("stop")
+        elif s == "restarting" and win.busy is None and not up and age > 20:
+            problems.append("the server never answered after Restart")
+            step("stop")
         elif s == "tabs" and age > 0.7:
             if state["tab"] < len(TABS):
                 win.tabs.setCurrentIndex(state["tab"])
@@ -125,13 +145,25 @@ def run(seconds: float = 6.0) -> int:
                 if win.btn_key.isVisible():
                     win.btn_key.click()
                 win.btn_strata_check.click()
-                win.btn_plan.click()
-                out("opened every tab, pressed Copy API key (if shown), Check what a start would do and Check for Strata updates")
+                if on_basalt:
+                    if cfg["basalt"]["how"] == "systemd":
+                        win.btn_basalt_unit.click()
+                    out("opened every tab, pressed Copy API key (if shown), Check for Strata updates and Fill in from the service (systemd only)")
+                else:
+                    win.btn_plan.click()
+                    out("opened every tab, pressed Copy API key (if shown), Check what a start would do and Check for Strata updates")
                 step("plan")
         elif s == "plan" and win.busy is None and age > 0.5:
             step("hold")
         elif s == "hold" and age > seconds:
             out(f"after {seconds:.0f} s running | {counts()}")
+            if on_basalt:
+                win.btn_start.click()                                    # "Restart with these settings"
+                out("pressed Restart")
+                step("restarting")
+            else:
+                step("stop")
+        elif s == "stop":
             for _ in range(2):
                 win.btn_stop.click()
             out("pressed Stop twice in a row")

@@ -1,0 +1,4 @@
+#!/bin/sh
+# A stand-in for systemctl --user, for tests only. It is not systemd.
+here=$(cd "$(dirname "$0")" && pwd)
+exec "${FAKE_STRATA_PYTHON:-python3}" "$here/../fake_systemctl.py" "$@"

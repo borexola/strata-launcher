@@ -19,10 +19,11 @@ import threading
 import time
 
 KEY = re.compile(r"sk-strata-[A-Za-z0-9_\-]+")
+KEY_FLAG = re.compile(r"(--api-key[= ])\S+")             # a key typed into a command line (not --api-key-file)
 
 
 def redact(text: str) -> str:
-    return KEY.sub("sk-strata-…", text)
+    return KEY_FLAG.sub(r"\1…", KEY.sub("sk-strata-…", text))
 
 
 def no_window_flags() -> int:
@@ -219,6 +220,25 @@ class Runner:
             return (-1, text) if code == -2 else (code, text)
         finally:
             self._leave(job)
+
+    def launch(self, cmd: list[str], log_path: str | None = None, cwd: str | None = None) -> subprocess.Popen:
+        """Starts a server that keeps running after this call (Basalt, started with a command). It is counted in
+        `spawned` but not in `active`, because nobody waits for it. Its output goes to the end of its log file, in a
+        session of its own, so closing the launcher's terminal or desktop session does not end it.
+        Raises OSError when it cannot be started."""
+        with self._lock:
+            self.spawned += 1
+        self.log("$ " + redact(" ".join(f'"{c}"' if " " in c else c for c in cmd)))
+        out = open(log_path, "ab") if log_path else subprocess.DEVNULL
+        try:
+            if sys.platform.startswith("win"):
+                extra = {"creationflags": getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0) | no_window_flags()}
+            else:
+                extra = {"start_new_session": True}
+            return popen(cmd, stdin=subprocess.DEVNULL, stdout=out, stderr=subprocess.STDOUT, cwd=cwd or None, **extra)
+        finally:
+            if out is not subprocess.DEVNULL:
+                out.close()
 
     def stream(self, cmd: list[str], on_line=None, job: str | None = None, timeout: float | None = None) -> int:
         """Runs a command and passes its output on line by line (to on_line, else to the log). Returns the exit code.

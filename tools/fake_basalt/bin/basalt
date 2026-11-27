@@ -1,0 +1,4 @@
+#!/bin/sh
+# A stand-in for the basalt program, for tests and screenshots. It is not Basalt and loads no model.
+here=$(cd "$(dirname "$0")" && pwd)
+exec "${FAKE_STRATA_PYTHON:-python3}" "$here/../fake_basalt.py" "$@"

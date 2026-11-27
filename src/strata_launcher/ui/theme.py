@@ -60,6 +60,7 @@ QToolTip {{ background: {c['card']}; color: {c['text']}; border: 1px solid {c['b
 #help, #caption {{ font-size: 9pt; }}
 #caption {{ color: {c['dim']}; }}
 #statusTitle {{ font-size: 16pt; font-weight: 700; }}
+#badge {{ font-size: 9pt; font-weight: 600; color: {c['accent']}; border: 1px solid {c['accent']}; border-radius: 9px; padding: 1px 8px; }}
 #big {{ font-size: 19pt; font-weight: 700; }}
 #tileTitle {{ font-size: 9pt; font-weight: 600; color: {c['dim']}; }}
 #notice {{ background: {c['card']}; border: 1px solid {c['warning']}; border-radius: 8px; padding: 8px; }}

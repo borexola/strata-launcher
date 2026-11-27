@@ -164,6 +164,6 @@ def run(argv=None) -> int:
         win.showMinimized()
     else:
         win.show()
-    if not win.cfg.get("strata_command") and not at_login:
+    if not win.cfg.get("strata_command") and not at_login and win.cfg.get("server") != "basalt":
         QTimer.singleShot(400, lambda: first_run_question(win))
     return app.exec()

@@ -5,7 +5,7 @@ from __future__ import annotations
 import argparse
 import sys
 
-from . import APP_NAME, __version__, command, config, options, strata
+from . import APP_NAME, __version__, basalt, command, config, options, serverctl, strata
 from .proc import Runner, clean_frozen_environment, own_scope
 
 
@@ -13,10 +13,10 @@ def parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(prog="strata-launcher", description=f"{APP_NAME}: set up, start, stop and watch a Strata server. "
                                 "Without options it opens the window.")
     p.add_argument("--version", action="store_true", help="print the launcher's version")
-    p.add_argument("--print", action="store_true", dest="print_command", help="print the strata command for the saved settings")
+    p.add_argument("--print", action="store_true", dest="print_command", help="print the command Start runs for the saved settings")
     p.add_argument("--start", action="store_true", help="do what the Start button does, without the window")
     p.add_argument("--stop", action="store_true", help="do what the Stop button does, without the window")
-    p.add_argument("--status", action="store_true", help="say what Strata is serving now")
+    p.add_argument("--status", action="store_true", help="say what is serving now")
     p.add_argument("--at-login", action="store_true", help="used by the start-at-sign-in entry")
     p.add_argument("--tab", choices=("settings", "performance", "log", "setup", "app"), help="open the window on this tab")
     p.add_argument("--selftest", action="store_true",
@@ -41,6 +41,27 @@ def _need_strata(cfg) -> bool:
     return False
 
 
+def _basalt(args, cfg, opts) -> int:
+    """--print, --status, --stop and --start while the launcher is set to Basalt."""
+    url, ctl = serverctl.url_for(cfg, opts), serverctl.BasaltControl()
+    port, held = serverctl.port_of(url), serverctl.holder(url)
+    if args.print_command:
+        print(basalt.start_text(cfg))
+        return 0
+    if args.status:
+        print({"": f"Nothing is serving on port {port}.", "silent": f"Another program holds port {port}."}.get(
+            held, f"{basalt.name(held)} is serving at {url}."))
+        return 0
+    if args.stop:
+        why = basalt.stop_refusal("basalt", held, port)
+        ok, message = (False, why) if why else ctl.stop(cfg, url, print)
+    else:
+        why = basalt.start_refusal("basalt", held, port) or basalt.problem(cfg)
+        ok, message = (False, why) if why else ctl.start(cfg, url, print, restart=held == "basalt")
+    print(message, file=sys.stdout if ok else sys.stderr)
+    return 0 if ok else 1
+
+
 def main(argv=None) -> int:
     argv = list(sys.argv[1:] if argv is None else argv)
     clean_frozen_environment()
@@ -50,6 +71,8 @@ def main(argv=None) -> int:
         return 0
     if args.print_command or args.start or args.stop or args.status:
         cfg, opts = _saved()
+        if cfg.get("server") == "basalt":
+            return _basalt(args, cfg, opts)
         if not _need_strata(cfg):
             return 2
         runner = Runner()
@@ -61,8 +84,17 @@ def main(argv=None) -> int:
             runs = strata.parse_status(out)
             print("\n".join(f"{r['name']}: {r['state']} at {r['url']}" for r in runs) or "Nothing is serving.")
             return 0
+        url = serverctl.url_for(cfg, opts)
         if args.stop:
+            why = basalt.stop_refusal("strata", serverctl.holder(url), serverctl.port_of(url))
+            if why:
+                print(why, file=sys.stderr)
+                return 1
             return 0 if runner.stream(command.stop_command(cfg), print) == 0 else 1
+        why = basalt.start_refusal("strata", serverctl.holder(url), serverctl.port_of(url))
+        if why:
+            print(why, file=sys.stderr)
+            return 1
         why = command.source_problem(cfg["source"])
         if why:
             print(why, file=sys.stderr)

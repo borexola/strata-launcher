@@ -9,7 +9,7 @@ hundreds of helper programs until the PC froze. Here:
     cards come from ONE `nvidia-smi` that keeps running and prints once a second;
   - the only short programs it ever starts are `strata launch --status` (once when a server appears, to find its
     log) and `strata launch --show-key` (once when the server wants a key), each at most every 30 seconds, never
-    two at a time, all counted in proc.Runner;
+    two at a time, all counted in proc.Runner. Basalt starts none: its key is read from its key file;
   - the window is told "something new is ready" at most once until it has collected it, so a slow window cannot
     build up a queue.
 """
@@ -29,14 +29,15 @@ import urllib.request
 
 import psutil
 
-from . import command, strata
+from . import basalt, command, strata
 from .enginelog import Facts, Tail, summarise
 from .metrics import answers_from_requests, short_gpu
 from .proc import Busy, Runner, popen
 
 GPU_QUERY = "index,name,utilization.gpu,memory.used,memory.total,temperature.gpu,power.draw"
 ENGINE_NAMES = ("strata-host", "strata-host.exe")
-ENGINE_FILES = ("strata", "strata.exe")
+ENGINE_FILES = ("strata", "strata.exe", "basalt", "basalt.exe")     # with --serve on the command line
+BASALT_STATUS_EVERY = 5.0                                    # seconds between Basalt's /v1/status questions
 STATUS_WAITS = (0, 4, 15, 60)
 GIB = 2**30
 
@@ -370,6 +371,8 @@ class Sampler:
         self.key, self.key_tried = None, 0.0
         self.status_tries, self.status_next, self.was_up = 0, 0.0, False
         self.found: dict = {}                                # what the status call found: engine_log, model_dir
+        self.basalt_status, self.basalt_status_at = None, 0.0   # Basalt's last /v1/status
+        self._key_file: tuple = ("", 0.0, None)               # Basalt's key file: (path, when it changed, the key)
 
     # ----- called from the window's thread -----
     def set_target(self, url: str, cfg: dict | None, engine_log: str | None = None, model_dir: str | None = None):
@@ -377,11 +380,17 @@ class Sampler:
         if hasattr(self.probe, "set_port"):
             self.probe.set_port(int(m.group(1)) if m else None)
         with self._lock:
-            changed = url != self._target["url"]
-            self._target = {"url": url, "cfg": cfg, "engine_log": engine_log or self._target.get("engine_log"),
+            server = (cfg or {}).get("server", "strata")
+            other = server != ((self._target.get("cfg") or {}).get("server", "strata"))
+            changed = url != self._target["url"] or other
+            # Another server: its own log, never the one of the server before.
+            self._target = {"url": url, "cfg": cfg, "engine_log": engine_log if other else (engine_log or self._target.get("engine_log")),
                             "model_dir": model_dir}
             if changed:
                 self.key, self.key_tried, self.was_up = None, 0.0, False
+                self.basalt_status, self.basalt_status_at = None, 0.0
+            if other:
+                self.status_tries, self.status_next, self.found = 0, 0.0, {}
 
     def start(self):
         self.gpu.start()
@@ -413,6 +422,32 @@ class Sampler:
             self.key = strata.parse_key(out)
         except Busy:
             pass
+
+    def _basalt_key(self, cfg) -> str | None:
+        """Basalt's API key, read from the key file the Setup tab names (again only when the file changes). It is read
+        also while the launcher is set to Strata, so a Basalt on the port still shows its figures."""
+        if not cfg:
+            return None
+        path = (cfg.get("basalt") or {}).get("key_file") or ""
+        try:
+            stamp = os.path.getmtime(os.path.expanduser(path)) if path else 0.0
+        except OSError:
+            stamp = 0.0
+        if self._key_file[:2] != (path, stamp):
+            self._key_file = (path, stamp, basalt.read_key(path) if stamp else None)
+        return self._key_file[2]
+
+    def _read_basalt(self, url: str, cfg, s: dict, now: float):
+        """Basalt's /metrics every reading and its /v1/status every few seconds, both with its key."""
+        key = self._basalt_key(cfg)
+        status, m = http_json(url + "/metrics", key)
+        if status == 200 and isinstance(m, dict) and now - self.basalt_status_at >= BASALT_STATUS_EVERY:
+            self.basalt_status_at = now
+            code, st = http_json(url + "/v1/status", key)
+            if code == 200 and isinstance(st, dict):
+                self.basalt_status = st
+        s["metrics"] = basalt.normalize(m, self.basalt_status) if status == 200 and isinstance(m, dict) else None
+        s["metrics_denied"] = status in (401, 403)
 
     def _find_files(self, cfg, url):
         """Asks Strata which launch is serving, to learn where its engine log is.
@@ -448,11 +483,15 @@ class Sampler:
         with self._lock:
             target = dict(self._target)
         url, cfg = target["url"], target["cfg"]
-        s = {"at": now, "health": None, "metrics": None, "metrics_denied": False, "gpus": self.gpu.snapshot(), "url": url}
+        s = {"at": now, "health": None, "metrics": None, "metrics_denied": False, "gpus": self.gpu.snapshot(), "url": url, "server": ""}
         if url:
             status, h = http_json(url + "/health")
             if status == 200 and isinstance(h, dict):
                 s["health"] = h
+                s["server"] = basalt.kind_of(h)
+            if s["server"] == "basalt":
+                self._read_basalt(url, cfg, s, now)
+            elif s["health"]:
                 status, m = http_json(url + "/metrics", self.key)
                 if status in (401, 403):
                     self._fetch_key(cfg)
@@ -462,7 +501,7 @@ class Sampler:
         up = bool(s["health"])
         if up and not self.was_up:
             self.nudge()
-        if up and not self.found:
+        if up and not self.found and s["server"] != "basalt" and (cfg or {}).get("server", "strata") != "basalt":
             self._find_files(cfg, url)
             with self._lock:
                 target = dict(self._target)

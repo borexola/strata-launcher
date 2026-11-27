@@ -19,10 +19,15 @@ def live_state(sample: dict) -> dict:
     live = m.get("live") or {}
     if not h:
         return {"kind": "loading" if sample.get("engine_pid") else "stopped"}
+    if h.get("service") == "basalt" and h.get("loading"):        # Basalt answers while it loads; Strata only once loaded
+        return {"kind": "loading", "model": str(h.get("model") or "the model"), "percent": h.get("percent"), "api_key": bool(h.get("api_key"))}
     busy = bool(live.get("running")) or live.get("state") not in (None, "idle")
     out = {"kind": "busy" if busy else "idle", "model": str(h.get("model") or "the model"), "api_key": bool(h.get("api_key")),
            "has_metrics": bool(m), "denied": bool(sample.get("metrics_denied")),
            "slots": live.get("parallel") or (m.get("engine") or {}).get("conversation_cache_slots")}
+    basalt_state = (m.get("basalt") or {}).get("state") or ("unloaded" if h.get("service") == "basalt" and h.get("loaded") is False else None)
+    if not busy and basalt_state in ("unloaded", "asleep"):
+        out["note"] = "the model is unloaded; it loads at the next request" if basalt_state == "unloaded" else "asleep; it wakes at the next request"
     if not busy:
         return out
     phase = str(live.get("phase") or live.get("state") or "working")
@@ -68,6 +73,8 @@ def cards(sample: dict) -> list[dict]:
         return gpus
     m = sample.get("metrics") or {}
     hw, static = m.get("hardware") or {}, m.get("hardware_static") or {}
+    if hw.get("cards"):                                      # Basalt reports every card
+        return [dict(g) for g in hw["cards"]]
     if hw.get("gpu_mem_total"):
         return [{"index": 0, "name": short_gpu(str(static.get("gpu_name") or "Graphics card")),
                  "util": hw.get("gpu_util"), "used": hw.get("gpu_mem_used", 0) / MIB, "total": hw["gpu_mem_total"] / MIB,
@@ -95,6 +102,8 @@ def memory_picture(sample: dict, perf=None) -> list[tuple[str, float, list[tuple
     if g1 is not None and g1 < 0.05:
         g1 = None
     slots = getattr(perf, "slots_gib", None) if running else None
+    if slots is None and running and eng.get("slots_mib"):    # Basalt: its KV cache on the 1st card
+        slots = eng["slots_mib"] / 1024
     bars = []
     for i, g in enumerate(cards(sample)):
         if g.get("used") is None:

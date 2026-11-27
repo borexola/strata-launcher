@@ -1,0 +1,189 @@
+"""Basalt: finding it, reading its files and answers, its commands, and telling it from Strata. No window, no server."""
+import json
+import os
+import time
+
+import pytest
+
+from strata_launcher import basalt, config
+from strata_launcher.enginelog import Perf
+from strata_launcher.metrics import answers_from_requests, cards, live_state, memory_picture
+
+UNIT = """# ~/.config/systemd/user/basalt.service
+[Unit]
+Description=Basalt LLM server
+
+[Service]
+Type=simple
+WorkingDirectory=/opt/basalt
+Environment=LD_LIBRARY_PATH=/opt/basalt/cuda-lib
+ExecStart=/opt/basalt/basalt-v1-linux-x64/bin/basalt serve --config /opt/basalt/daily.json --api-key-file /opt/basalt/api-key
+StandardOutput=append:/opt/basalt/basalt.log
+StandardError=append:/opt/basalt/basalt.log
+"""
+
+# The shape of Basalt's /metrics, as its server writes it (figures made up).
+METRICS = {
+    "engine": {"model": "demo-q3", "max_context": 131072, "version": "0.5.7", "batch_slots": 1},
+    "live": {"state": "generating", "load": None, "queued": 1, "slots": {"total": 2, "active": 1, "queue_depth": 1}, "queue": [],
+             "prompt_tokens": 900, "generated": 420, "elapsed_s": 3.5, "tok_s": 301.2, "phase": "answering", "prefill_tok_s_mean": None},
+    "requests": [  # newest first
+        {"id": "r_0002", "time": 200.0, "prompt_tokens": 6400, "reused": 6000, "output_tokens": 2500, "prompt_ms": 250.0,
+         "decode_tok_s": 320.0, "hit_rate": 0.924, "pcie_share": 0.01, "drafts_offered": 900, "drafts_accepted": 700},
+        {"id": "r_0001", "time": 100.0, "prompt_tokens": 38, "reused": 0, "output_tokens": 1, "prompt_ms": 10.0, "decode_tok_s": None},
+    ],
+    "totals": {"requests": 2},
+    "hardware": {"gpus": [{"index": 0, "util": 91, "mem_used": 28 * 2**30, "mem_total": 32 * 2**30, "temp": 66, "power": 420.0,
+                           "h2d_gbps": 52.3, "vram_parts": {"experts": 20 * 2**30, "kv": 2 * 2**30, "other": 6 * 2**30}}],
+                 "cpu": 12.0, "ram_used": 40 * 2**30, "ram_total": 61 * 2**30},
+    "hardware_static": {"gpus": [{"index": 0, "name": "NVIDIA GeForce Demo Card 32GB", "bus": "0000:01:00.0"}], "cpu_name": "Demo CPU"},
+    "models": [{"id": "demo-q3"}], "swap": None,
+}
+STATUS = {"service": "basalt", "engine": "0.5.7", "started": 1_700_000_000, "uptime_s": 60, "context": {"native": 131072},
+          "concurrency": {"serving": 1, "requested": 1}}
+
+
+def touch(path):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text("", encoding="utf-8")
+    return path
+
+
+def test_which_server_answers():
+    assert basalt.kind_of({"service": "basalt"}) == "basalt" and basalt.kind_of({"service": "strata"}) == "strata"
+    assert basalt.kind_of({"status": "ok"}) == "unknown" and basalt.kind_of(None) == ""
+    assert basalt.is_ours("strata", "strata") and basalt.is_ours("strata", "unknown") and basalt.is_ours("strata", "")
+    assert not basalt.is_ours("strata", "basalt") and not basalt.is_ours("basalt", "strata") and not basalt.is_ours("basalt", "unknown")
+    assert basalt.is_ours("basalt", "basalt") and basalt.is_ours("basalt", "")
+
+
+def test_refusals_name_the_server_and_the_port():
+    assert "Basalt is serving on port 8080, so Strata cannot start" in basalt.start_refusal("strata", "basalt", 8080)
+    assert "Strata is serving on port 8080, so Basalt cannot start" in basalt.start_refusal("basalt", "strata", 8080)
+    assert "Another program holds port 8080" in basalt.start_refusal("basalt", "silent", 8080)
+    for chosen, held in (("strata", ""), ("strata", "strata"), ("strata", "unknown"), ("strata", "silent"), ("basalt", ""), ("basalt", "basalt")):
+        assert basalt.start_refusal(chosen, held, 8080) is None, (chosen, held)     # Strata's own path is unchanged
+    assert "not Strata" in basalt.stop_refusal("strata", "basalt", 8080) and "not Basalt" in basalt.stop_refusal("basalt", "strata", 8080)
+    assert basalt.stop_refusal("basalt", "basalt", 8080) is None and basalt.stop_refusal("strata", "", 8080) is None
+
+
+def test_find_program(tmp_path):
+    prog = touch(tmp_path / "basalt-v1" / "bin" / "basalt")
+    assert basalt.find_program(tmp_path / "basalt-v1", "linux") == str(prog)
+    assert basalt.find_program(str(prog), "linux") == str(prog)
+    assert basalt.find_program(tmp_path / "basalt-v1" / "bin", "linux") == str(prog)
+    assert basalt.find_program(tmp_path, "linux") is None and basalt.find_program("", "linux") is None
+    win = touch(tmp_path / "w" / "bin" / "basalt.exe")
+    assert basalt.find_program(tmp_path / "w", "win32") == str(win)
+
+
+def test_read_config(tmp_path):
+    p = tmp_path / "daily.json"
+    assert "not there" in basalt.read_config(p)["problem"] and "No config" in basalt.read_config("")["problem"]
+    p.write_text(json.dumps({"models": [{"alias": "demo-q3", "model": "models/demo.basalt"}], "server": {"host": "0.0.0.0", "port": 8080}}), encoding="utf-8")
+    c = basalt.read_config(p)
+    assert c["ok"] and c["port"] == 8080 and c["models"] == ["demo-q3"] and c["model_files"] == [str(tmp_path / "models" / "demo.basalt")]
+    time.sleep(0.01)
+    p.write_text(json.dumps({"server": {"port": 9090}}), encoding="utf-8")
+    os.utime(p, (time.time() + 5, time.time() + 5))         # a changed file is read again
+    assert basalt.read_config(p)["port"] == 9090
+    p.write_text("{not json", encoding="utf-8")
+    os.utime(p, (time.time() + 10, time.time() + 10))
+    assert not basalt.read_config(p)["ok"] and "could not be read" in basalt.read_config(p)["problem"]
+    cfg = {"basalt": {"config": str(p), "log": ""}}
+    assert basalt.default_log(cfg) == str(tmp_path / "basalt.log")
+    assert basalt.default_log({"basalt": {"config": str(p), "log": "/x/b.log"}}) == "/x/b.log"
+
+
+def test_read_key(tmp_path):
+    k = tmp_path / "api-key"
+    assert basalt.read_key(k) is None and basalt.read_key("") is None
+    k.write_text("\n  some-key-123  \nsecond line\n", encoding="utf-8")
+    assert basalt.read_key(k) == "some-key-123"
+
+
+@pytest.mark.skipif(os.name == "nt", reason="systemd units and their paths are Linux ones")
+def test_fields_from_a_systemd_unit():
+    found = basalt.fields_from_unit(UNIT)
+    assert found == {"folder": "/opt/basalt/basalt-v1-linux-x64", "config": "/opt/basalt/daily.json", "key_file": "/opt/basalt/api-key",
+                     "log": "/opt/basalt/basalt.log"}
+    relative = "[Service]\nWorkingDirectory=/srv/b\nExecStart=-bin/basalt serve --config=conf.json\nStandardOutput=journal\n"
+    assert basalt.fields_from_unit(relative) == {"folder": "/srv/b", "config": "/srv/b/conf.json"}
+    assert basalt.fields_from_unit("") == {} and basalt.fields_from_unit("[Service]\nExecStart=/usr/bin/other --x\n") == {}
+
+
+def test_commands(tmp_path):
+    prog = touch(tmp_path / "b" / "bin" / "basalt")
+    cfg = {"basalt": {"folder": str(tmp_path / "b"), "config": "/c/daily.json", "key_file": "/c/key", "how": "command", "unit": "", "command": ""}}
+    assert basalt.direct_command(cfg, windows=False, platform="linux") == [str(prog), "serve", "--config", "/c/daily.json", "--api-key-file", "/c/key"]
+    assert basalt.problem(cfg, "linux") is None and "Stop ends" in basalt.start_text(cfg)
+    cfg["basalt"]["command"] = 'env A=1 "/my basalt/bin/basalt" serve --config x.json'
+    assert basalt.direct_command(cfg, windows=False) == ["env", "A=1", "/my basalt/bin/basalt", "serve", "--config", "x.json"]
+    cfg["basalt"].update(command="", folder=str(tmp_path / "nothing"))
+    assert "program folder" in basalt.problem(cfg, "linux")
+    cfg["basalt"].update(folder=str(tmp_path / "b"), config="")
+    assert "config file" in basalt.problem(cfg, "linux")
+    cfg["basalt"].update(how="systemd", unit="")
+    assert "systemd service" in basalt.problem(cfg, "linux") and "Linux" in basalt.problem(cfg, "win32")
+    cfg["basalt"]["unit"] = "basalt.service"
+    assert basalt.problem(cfg, "linux") is None
+    assert basalt.unit_command(cfg, "start")[-3:] == ["--user", "start", "basalt.service"]
+    from strata_launcher.proc import redact
+    assert redact("basalt serve --api-key my-secret --api-key-file /c/key") == "basalt serve --api-key … --api-key-file /c/key"
+    assert redact("basalt serve --api-key=my-secret") == "basalt serve --api-key=…"
+    assert basalt.start_text(cfg).splitlines()[0].endswith("--user start basalt.service")
+
+
+def test_settings_file_keeps_strata_the_default():
+    fresh = config.fresh()
+    assert fresh["server"] == "strata" and fresh["basalt"]["how"] == "systemd"
+    cfg, _notes = config.migrate({"version": 2, "server": "llama", "basalt": {"how": "magic", "unit": "basalt.service", "config": 7}})
+    assert cfg["server"] == "strata" and cfg["basalt"]["how"] == "systemd" and cfg["basalt"]["unit"] == "basalt.service" and cfg["basalt"]["config"] == ""
+    cfg, _notes = config.migrate({"version": 2, "server": "basalt"})
+    assert cfg["server"] == "basalt"
+    old, _notes = config.migrate({"version": 1, "strata": "/x/strata", "model": "q2"})     # files from before Basalt
+    assert old["server"] == "strata" and old["strata_command"] == "/x/strata"
+
+
+def test_basalt_metrics_read_like_strata_ones():
+    m = basalt.normalize(METRICS, STATUS)
+    assert m["live"]["state"] == "generating" and m["live"]["running"] == 1 and m["live"]["parallel"] == 2 and m["live"]["phase"] == "answering"
+    assert m["engine"]["version"] == "0.5.7" and m["engine"]["conversation_cache_slots"] == 2 and m["engine"]["link_gbps"] == 52.3
+    assert m["engine"]["started"] == time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(1_700_000_000))
+    sample = {"health": {"service": "basalt", "model": "demo-q3", "loaded": True, "loading": False, "api_key": True}, "metrics": m}
+    state = live_state(sample)
+    assert state["kind"] == "busy" and state["phase"] == "answering" and state["generated"] == 420 and state["tok_s"] == 301.2 and state["queued"] == 1
+    gpus = cards(sample)
+    assert gpus == [{"index": 0, "name": "Demo Card 32GB", "util": 91, "used": 28 * 1024, "total": 32 * 1024, "temp": 66, "power": 420.0}]
+    answers = answers_from_requests(m["requests"])
+    assert len(answers) == 1                                 # the one-token check is left out
+    a = answers[0]
+    assert a["out"] == 2500 and a["tps"] == 320.0 and a["read"] == 400 and round(a["read_tps"]) == 1600 and abs(a["ms"] - 7812) <= 1
+    bars = dict((name, segs) for name, _total, segs in memory_picture(dict(sample, ram_total=61, ram_avail=20)))
+    assert ("the model", 20.0, "model") in bars["Demo Card 32GB"] and ("request slots", 2.0, "slots") in bars["Demo Card 32GB"]
+
+
+def test_basalt_states_while_it_loads_or_rests():
+    loading = {"health": {"service": "basalt", "model": "demo-q3", "loaded": False, "loading": True, "percent": 42}}
+    assert live_state(loading) == {"kind": "loading", "model": "demo-q3", "percent": 42, "api_key": False}
+    idle = dict(METRICS, live={"state": "unloaded", "slots": {"total": 1, "active": 0}})
+    s = {"health": {"service": "basalt", "model": "demo-q3", "loaded": False, "loading": False}, "metrics": basalt.normalize(idle)}
+    state = live_state(s)
+    assert state["kind"] == "idle" and "unloaded" in state["note"]
+    strata = {"health": {"service": "strata", "model": "x", "loaded": False, "loading": True}, "metrics": {}}   # Strata's path is unchanged
+    assert live_state(strata)["kind"] == "idle"
+    assert basalt.normalize(None) is None and basalt.normalize({})["live"]["state"] == "idle"
+
+
+def test_basalt_log_lines_in_plain_words():
+    p = Perf()
+    first = lambda line: p.feed(line)[0]
+    assert first("[server] ready    http://127.0.0.1:8080/v1  openai+anthropic") == ("start", "──────── Basalt is ready at http://127.0.0.1:8080/v1 ────────")
+    kind, text = first("[server] s1 done  pp=6400/6000c 0.3s  tg=2500 327.1t/s acc=76% dl=4.2  ttft=0.1s  end=length  hit=92.4%")
+    assert kind == "answer" and "2,500 tokens at 327.1 tok/s" in text and "6,000 reused" in text and "76% accepted" in text
+    assert first("[server] s1 done  pp=38/0c  tg=1  end=length")[0] == "detail"         # a one-token check
+    assert first("[server] loaded   51.7GiB 10.5s  cuda0=27.3GiB ram=24.4GiB")[0] == "key"
+    assert first("[server] error: demo did not load: boom")[0] == "error" and first("[server] warning: max tokens")[0] == "warn"
+    assert first("[server] live | s1 tg=661/2500 224.7t/s | total 225t/s")[0] == "detail"
+    assert first("[server] stopped") == ("key", "Basalt stopped")
+    assert not p.answers                                     # Basalt's answers are counted from its /metrics, not from its log

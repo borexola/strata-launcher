@@ -26,6 +26,11 @@ R_UP = re.compile(r"session is up \(engine ([\d.]+)\)")
 R_TOTAL = re.compile(r"prefill plan inputs: ([\d.]+) GiB experts")
 R_PLAN = re.compile(r"prefill plan: .*?file set ([\d.]+) GiB (fits|does not fit) the page cache ([\d.]+) GiB")
 R_PCIE = re.compile(r"PCIe probe: ([\d.]+) GB/s")
+# Basalt's own log (its server writes "[server] ..." lines).
+R_B_READY = re.compile(r"^\[server\] ready\s+(\S+)")
+R_B_LOADED = re.compile(r"^\[server\] loaded\s+([\d.]+)\s*GiB\s+([\d.]+)s\s*(.*)")
+R_B_DONE = re.compile(r"^\[server\] (?:\S+ )?done\s+pp=(\d+)/(\d+)c(?:\s+[\d.]+s)?(?:\s+\d+t/s)?\s+tg=(\d+)(?:\s+([\d.]+)t/s)?(?:\s+acc=(\d+)%)?")
+R_B_SWAP = re.compile(r"^\[server\] (?:loading (\S+)|swap (\S+) -> (\S+))")
 R_BAD = re.compile(r"\b(error|failed|fatal|killed|out of memory|cannot|refus)", re.I)
 
 KINDS = ("start", "key", "answer", "warn", "error", "detail", "launcher", "live")
@@ -52,6 +57,8 @@ class Perf:
 
     def feed(self, line: str) -> list[tuple[str, str]]:
         out = [("detail", line)]
+        if line.startswith("[server] "):
+            return self.feed_basalt(line, out)
         m = R_START.search(line)
         if m:
             self.reset()
@@ -141,6 +148,39 @@ class Perf:
             return [("error", line)]
         return out
 
+    def feed_basalt(self, line: str, out: list) -> list[tuple[str, str]]:
+        """A line of Basalt's log. Its answers are only shown here: their figures come from Basalt's /metrics."""
+        m = R_B_READY.search(line)
+        if m:
+            return [("start", f"──────── Basalt is ready at {m.group(1)} ────────")] + out
+        m = R_B_LOADED.search(line)
+        if m:
+            where = "  ".join(m.group(3).split())
+            return [("key", f"The model is loaded: {float(m.group(1)):.1f} GiB in {float(m.group(2)):.0f} s" + (f" ({where})" if where else ""))] + out
+        m = R_B_DONE.search(line)
+        if m:
+            prompt, cached, gen, tps, acc = m.groups()
+            if int(gen) <= 1:
+                return out
+            text = f"✔ Answer: {int(gen):,} tokens" + (f" at {float(tps):.1f} tok/s" if tps else "") + f"  ·  prompt {int(prompt):,} tokens"
+            if int(cached):
+                text += f" ({int(cached):,} reused)"
+            if acc:
+                text += f"  ·  drafts {acc}% accepted"
+            return [("answer", text)] + out
+        m = R_B_SWAP.search(line)
+        if m:
+            return [("key", f"Loading {m.group(1)}" if m.group(1) else f"Switching from {m.group(2)} to {m.group(3)}")] + out
+        if line.startswith("[server] stopping"):
+            return [("key", "Basalt is stopping")] + out
+        if line.startswith("[server] stopped"):
+            return [("key", "Basalt stopped")] + out
+        if line.startswith("[server] warning"):
+            return [("warn", line)]
+        if line.startswith("[server] error") or (R_BAD.search(line.replace("no error", "")) and not line.startswith("[server] live")):
+            return [("error", line)]
+        return out
+
     def summary(self) -> dict | None:
         return summarise(self.answers)
 
@@ -203,8 +243,9 @@ def read_run(path: str, perf: Perf, limit: int = 4 * 2**20) -> tuple[list[tuple[
     if cut < 0:
         return [], size
     text = data[:cut + 1]
-    at = text.rfind(b" engine started: ")
-    at = text.rfind(b"\n", 0, at) + 1 if at >= 0 else 0      # the start of the line that says "engine started"
+    # The last run starts at Strata's "engine started" line, or at the legend Basalt writes when it starts.
+    at = max(text.rfind(b" engine started: "), text.rfind(b"[server] legend "))
+    at = text.rfind(b"\n", 0, at) + 1 if at >= 0 else 0      # the start of that line
     records: list[tuple[str, str]] = []
     for line in _lines(text[at:]):
         records += perf.feed(line)

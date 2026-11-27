@@ -11,11 +11,19 @@ from . import paths
 
 VERSION = 2
 SOURCE_KINDS = ("model", "files", "preset")
+SERVERS = ("strata", "basalt")
+BASALT_HOW = ("systemd", "command")
 
 DEFAULTS = {
     "version": VERSION,
+    # Which server the launcher starts, stops and watches: "strata" (always the default) or "basalt".
+    "server": "strata",
     # Where the `strata` command is. Empty until the first run finds it or the person picks it.
     "strata_command": "",
+    # Basalt, used only when "server" is "basalt": its program folder, its config and API-key files, its log, and how
+    # it is started: as a systemd user service ("systemd", Linux) or with a command the launcher runs ("command").
+    # An empty command means: the program folder's bin/basalt serve --config ... --api-key-file ...
+    "basalt": {"folder": "", "config": "", "key_file": "", "log": "", "how": "systemd", "unit": "", "command": ""},
     # What to start: a model Strata knows, model files the person already has, or a preset saved in Strata.
     "source": {"kind": "model", "family": "", "model": "", "model_path": "", "preset": "", "data_dir": ""},
     # The launcher saves its choices in Strata under this preset name at every start.
@@ -94,6 +102,10 @@ def migrate(data) -> tuple[dict, list[str]]:
             out[key] = v
         elif isinstance(default, int) and not isinstance(default, bool) and isinstance(v, (int, float)) and not isinstance(v, bool):
             out[key] = int(v)
+    if out["server"] not in SERVERS:
+        out["server"] = "strata"
+    if out["basalt"]["how"] not in BASALT_HOW:
+        out["basalt"]["how"] = "systemd"
     if out["source"]["kind"] not in SOURCE_KINDS:
         out["source"]["kind"] = "model"
     if out["theme"] not in ("system", "light", "dark"):

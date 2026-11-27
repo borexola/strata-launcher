@@ -36,7 +36,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from .. import APP_NAME, GITHUB_REPO, STRATA_URL, __version__, autostart, command, config, options, paths, repo_is_set, strata, updates
+from .. import APP_NAME, GITHUB_REPO, STRATA_URL, __version__, autostart, basalt, command, config, options, paths, repo_is_set, serverctl, strata, updates
 from ..metrics import cards, live_state, memory_picture, plural
 from ..proc import Busy, Runner, own_scope, popen, redact
 from ..sampler import GpuWatch, Sampler, http_json
@@ -59,6 +59,7 @@ class Bridge(QObject):
     key = Signal(str)                # the API key, for the clipboard
     fetched = Signal(str, str)       # (path of a downloaded update, error text)
     strata_update = Signal(object, bool)    # (what Strata's updater found or None, asked by hand)
+    unit = Signal(str, int, str)     # (systemd unit, exit code, what `systemctl --user cat` printed)
 
 
 def scroll(inner: QWidget) -> QScrollArea:
@@ -89,6 +90,8 @@ class MainWindow(QMainWindow):
         self.cfg["values"] = options.clean_values(opts, cfg.get("values"))
         self.file_log = log or (lambda text: None)
         self.runner = runner or Runner(self.file_log)
+        self.basalt_ctl = serverctl.BasaltControl(self.runner)
+        self.last_seen = ""                                  # the server last seen ready on the port: "strata" or "basalt"
         self.bridge = Bridge()
         self.busy: str | None = None
         self.dirty = False
@@ -133,7 +136,7 @@ class MainWindow(QMainWindow):
             self.say(p, "warn")
         if first_run and cfg.get("strata_command"):
             self.say(f"Found Strata at {cfg['strata_command']}. Check the Setup tab, choose a model, then press Start.")
-        elif not cfg.get("strata_command"):
+        elif not cfg.get("strata_command") and cfg.get("server") != "basalt":
             self.say("Strata was not found yet. Open the Setup tab and choose the folder where Strata is installed.", "warn")
             self.tabs.setCurrentIndex(TABS.index("setup"))
 
@@ -173,8 +176,13 @@ class MainWindow(QMainWindow):
         self.btn_key.setToolTip("Other devices and apps must send this key")
         head = QHBoxLayout()
         head.setSpacing(10)
+        self.server_badge = label("", "badge")
+        self.server_badge.setToolTip("The server that answers on the port")
+        self.server_badge.setVisible(False)
         head.addWidget(self.dot, 0, Qt.AlignVCenter)
-        head.addWidget(self.status_title, 1)
+        head.addWidget(self.status_title, 0)
+        head.addWidget(self.server_badge, 0, Qt.AlignVCenter)
+        head.addStretch(1)
         left = QVBoxLayout()
         left.setSpacing(4)
         left.addLayout(head)
@@ -240,7 +248,11 @@ class MainWindow(QMainWindow):
             self.set_field(s["key"], self.cfg["values"][s["key"]])
         if not cards_:
             cards_.append(label("The settings list is empty. See the Log tab for what is wrong with it.", "dim", wrap=True))
-        inner, _ = page(*cards_)
+        self.settings_cards = cards_
+        self.settings_note = label("The launcher is set to Basalt. These settings are for Strata's start, so they are greyed out. "
+                                   "Basalt takes its settings, its port included, from its config file (see the Setup tab).", "notice", wrap=True)
+        self.settings_note.setVisible(False)
+        inner, _ = page(self.settings_note, *cards_)
         return scroll(inner)
 
     def _field(self, s: dict) -> QWidget:
@@ -423,9 +435,10 @@ class MainWindow(QMainWindow):
         sh = QWidget()
         sh.setLayout(sr)
         card1.add(sh)
+        server_card = self._server_card()
 
         # what to start
-        card2 = Card("What to start", "Pick one. The lists are read from your Strata.")
+        card2 = self.card_source = Card("What to start", "Pick one. The lists are read from your Strata.")
         self.btn_reload = QPushButton("Read again")
         self.btn_reload.setObjectName("flat")
         self.btn_reload.setToolTip("Ask Strata again which models and presets it has")
@@ -503,16 +516,16 @@ class MainWindow(QMainWindow):
         card2.add(self.data_row)
 
         # every start
-        card3 = Card("Every start")
+        card3 = self.card_every = Card("Every start")
         self.name_edit = QLineEdit(self.cfg.get("preset_name", ""))
         self.extra_edit = QLineEdit(self.cfg.get("extra_flags", ""))
         self.extra_edit.setPlaceholderText("for example --set name=value")
         self.scope_switch = Switch()
         self.scope_switch.setChecked(bool(self.cfg.get("own_scope", True)))
-        card3.add_row("Saved in Strata as", "The launcher keeps your choices in Strata as one preset with this name.", self.name_edit, 300)
-        card3.add_row("Extra flags", "Any other strata launch flags, added to every start. Advanced: see strata launch --help.", self.extra_edit, 420)
-        self.scope_row = card3.add_row("Keep the launcher open if Strata is stopped for lack of memory",
-                                       "Linux only. Strata runs in a group of its own, so the system does not close the launcher with it.", self.scope_switch)
+        self.name_row = card3.add_row("Saved in Strata as", "The launcher keeps your choices in Strata as one preset with this name.", self.name_edit, 300)
+        self.extra_row = card3.add_row("Extra flags", "Any other strata launch flags, added to every start. Advanced: see strata launch --help.", self.extra_edit, 420)
+        self.scope_row = card3.add_row("Keep the launcher open if the server is stopped for lack of memory",
+                                       "Linux only. The server runs in a group of its own, so the system does not close the launcher with it.", self.scope_switch)
         self.scope_row.setVisible(sys.platform.startswith("linux"))
 
         # the command
@@ -538,8 +551,84 @@ class MainWindow(QMainWindow):
         self.cards_label = label("Looking…", "dim", wrap=True, selectable=True)
         card5.add(self.cards_label)
 
-        inner, _ = page(card1, card2, card3, card4, card5)
+        inner, _ = page(server_card, card1, card2, card3, card4, card5)
         return scroll(inner)
+
+    def _server_card(self) -> Card:
+        """Which server the launcher looks after, and for Basalt: where it is and how it is started."""
+        b = self.cfg["basalt"]
+        card = Card("Server", "Which server the launcher starts, stops and watches on its port. This choice is saved at once.")
+        self.server_group = QButtonGroup(self)
+        self.server_buttons = {}
+        row = QHBoxLayout()
+        row.setContentsMargins(0, 0, 0, 0)
+        row.setSpacing(18)
+        for i, (key, text) in enumerate((("strata", "Strata, started with strata launch"), ("basalt", "Basalt"))):
+            button = QRadioButton(text)
+            self.server_group.addButton(button, i)
+            self.server_buttons[key] = button
+            row.addWidget(button)
+        row.addStretch(1)
+        self.server_buttons.get(self.cfg.get("server"), self.server_buttons["strata"]).setChecked(True)
+        holder = QWidget()
+        holder.setLayout(row)
+        card.add(holder)
+
+        def with_button(edit: QLineEdit, button: QPushButton) -> QWidget:
+            r = QHBoxLayout()
+            r.setContentsMargins(0, 0, 0, 0)
+            r.addWidget(edit, 1)
+            r.addWidget(button)
+            w = QWidget()
+            w.setLayout(r)
+            return w
+        self.basalt_folder_edit = QLineEdit(b["folder"])
+        self.basalt_folder_edit.setPlaceholderText("the folder with bin/basalt in it")
+        self.btn_basalt_folder = QPushButton("Folder…")
+        self.basalt_config_edit = QLineEdit(b["config"])
+        self.basalt_config_edit.setPlaceholderText("Basalt's config file (.json)")
+        self.btn_basalt_config = QPushButton("File…")
+        self.basalt_key_edit = QLineEdit(b["key_file"])
+        self.basalt_key_edit.setPlaceholderText("optional: the file Basalt reads its API key from")
+        self.btn_basalt_key = QPushButton("File…")
+        self.basalt_log_edit = QLineEdit(b["log"])
+        self.basalt_log_edit.setPlaceholderText("basalt.log beside the config file")
+        self.btn_basalt_log = QPushButton("File…")
+        self.basalt_how = QComboBox()
+        if sys.platform.startswith("linux"):
+            self.basalt_how.addItem("As a systemd user service", "systemd")
+        self.basalt_how.addItem("With a command the launcher runs", "command")
+        self.basalt_how.setCurrentIndex(max(0, self.basalt_how.findData(b["how"])))
+        self.basalt_how.setFocusPolicy(Qt.StrongFocus)
+        self.basalt_how.installEventFilter(self.no_wheel)
+        self.basalt_unit_edit = QLineEdit(b["unit"])
+        self.basalt_unit_edit.setPlaceholderText("for example basalt.service")
+        self.btn_basalt_unit = QPushButton("Fill in from the service")
+        self.btn_basalt_unit.setToolTip("Reads the service's own file (systemctl --user cat) and fills in the folder, config, key file and log")
+        self.basalt_command_edit = QLineEdit(b["command"])
+        self.basalt_note = label("", "help", wrap=True)
+
+        self.basalt_box = QWidget()
+        lay = QVBoxLayout(self.basalt_box)
+        lay.setContentsMargins(0, 0, 0, 0)
+        lay.setSpacing(4)
+        lay.addWidget(Row("How Basalt is started", "A systemd service starts and stops through systemd. A command: the launcher runs it, "
+                          "and Stop ends the Basalt program that serves on the port.", self.basalt_how, 300))
+        self.unit_row = Row("Service name", "The systemd user service that runs Basalt. Start, Stop and Restart run systemctl --user with it.",
+                            with_button(self.basalt_unit_edit, self.btn_basalt_unit), 420)
+        lay.addWidget(self.unit_row)
+        lay.addWidget(Row("Program folder", "Basalt's folder, the one with bin/basalt in it.", with_button(self.basalt_folder_edit, self.btn_basalt_folder), 420))
+        lay.addWidget(Row("Config file", "Basalt's config. The launcher reads the port and the model from it.",
+                          with_button(self.basalt_config_edit, self.btn_basalt_config), 420))
+        lay.addWidget(Row("API-key file", "The launcher reads the key from it for Basalt's live figures and for Copy API key. "
+                          "The key is never shown or written to a log.", with_button(self.basalt_key_edit, self.btn_basalt_key), 420))
+        self.command_row = Row("Command", "Leave empty to run the program folder's basalt serve with the config and key file above. "
+                               "Or type the whole command line yourself.", self.basalt_command_edit, 420)
+        lay.addWidget(self.command_row)
+        lay.addWidget(Row("Log file", "Where Basalt writes its messages. The Log tab shows them.", with_button(self.basalt_log_edit, self.btn_basalt_log), 420))
+        lay.addWidget(self.basalt_note)
+        card.add(self.basalt_box)
+        return card
 
     # ----- App tab: the launcher itself -----
     def _app_tab(self) -> QWidget:
@@ -622,6 +711,7 @@ class MainWindow(QMainWindow):
         b.key.connect(self.on_key_ready)
         b.fetched.connect(self.on_fetched)
         b.strata_update.connect(self.on_strata_checked)
+        b.unit.connect(self.on_unit)
         self.btn_save.clicked.connect(self.on_save)
         self.btn_start.clicked.connect(self.on_start)
         self.btn_stop.clicked.connect(self.on_stop)
@@ -651,6 +741,17 @@ class MainWindow(QMainWindow):
         self.btn_data.clicked.connect(lambda: self.pick_into(self.data_edit, True))
         self.btn_copy.clicked.connect(lambda: QGuiApplication.clipboard().setText(self.preview.text()))
         self.btn_plan.clicked.connect(self.on_plan)
+        # the server
+        self.server_group.idClicked.connect(self.on_server)
+        self.basalt_how.currentIndexChanged.connect(self.on_basalt_how)
+        for w in (self.basalt_folder_edit, self.basalt_config_edit, self.basalt_key_edit, self.basalt_log_edit, self.basalt_unit_edit,
+                  self.basalt_command_edit):
+            w.textChanged.connect(self.changed)
+        self.btn_basalt_folder.clicked.connect(lambda: self.pick_into(self.basalt_folder_edit, True))
+        self.btn_basalt_config.clicked.connect(lambda: self.pick_file(self.basalt_config_edit, "Choose Basalt's config file", "Basalt config (*.json);;All files (*)"))
+        self.btn_basalt_key.clicked.connect(lambda: self.pick_file(self.basalt_key_edit, "Choose Basalt's API-key file", "All files (*)"))
+        self.btn_basalt_log.clicked.connect(lambda: self.pick_file(self.basalt_log_edit, "Choose Basalt's log file", "Log files (*.log);;All files (*)", save=True))
+        self.btn_basalt_unit.clicked.connect(self.on_fill_from_unit)
         # app
         self.sw_login.toggled.connect(self.on_login_switch)
         self.sw_minimized.toggled.connect(lambda v: self.set_pref("start_minimized", v))
@@ -667,13 +768,34 @@ class MainWindow(QMainWindow):
         except AttributeError:
             pass
         self.on_kind()
+        self.refresh_server_mode()
         self.refresh_login_rows()
 
     # ------------------------------------------------------------------ small helpers
     def url(self) -> str:
-        return options.address(self.opts, self.cfg["values"])
+        return serverctl.url_for(self.cfg, self.opts)
+
+    def chosen(self) -> str:
+        """The server the launcher is set to: "strata" or "basalt"."""
+        return self.cfg.get("server", "strata")
+
+    def held(self, url: str | None = None) -> str:
+        """The server the newest reading found on the port ("basalt", "strata", "unknown"), or "" for none."""
+        s = self.sample
+        if not s.get("health") or s.get("url") != (url or self.url()):
+            return ""
+        return s.get("server") or "unknown"
+
+    def server_name(self, held: str = "") -> str:
+        """The name to show for the server on the port. One that does not say counts as Strata while set to Strata."""
+        held = held or self.chosen()
+        return basalt.name("strata" if held == "unknown" and self.chosen() == "strata" else held)
 
     def push_target(self):
+        if self.chosen() == "basalt":
+            log = basalt.default_log(self.cfg)
+            self.sampler.set_target(self.url(), dict(self.cfg), os.path.expanduser(log) if log else None, basalt.model_dir(self.cfg))
+            return
         src = self.cfg["source"]
         model_dir = src.get("data_dir") or (src.get("model_path") if src.get("kind") == "files" else "") or None
         self.sampler.set_target(self.url(), dict(self.cfg), self.cfg.get("engine_log") or None, model_dir)
@@ -786,6 +908,103 @@ class MainWindow(QMainWindow):
         self.data_row.setVisible(i != 2)
         self.changed()
 
+    def pick_file(self, edit: QLineEdit, title: str, filters: str, save: bool = False):
+        start = edit.text() or str(Path.home())
+        if save:
+            path, _ = QFileDialog.getSaveFileName(self, title, start, filters, options=QFileDialog.DontConfirmOverwrite)
+        else:
+            path, _ = QFileDialog.getOpenFileName(self, title, start, filters)
+        if path:
+            edit.setText(os.path.normpath(path))
+
+    # ----- the server: Strata or Basalt -----
+    def on_server(self, *_):
+        """The Strata / Basalt choice takes effect and is saved at once: it decides what the window watches and controls."""
+        if self.loading:
+            return
+        server = "basalt" if self.server_buttons["basalt"].isChecked() else "strata"
+        if server == self.chosen():
+            return
+        self.cfg["server"] = server
+        self.cfg["basalt"] = self.collect()["basalt"]
+        self.save_cfg()
+        self.push_target()
+        self.refresh_server_mode()
+        self.say(f"The launcher now starts, stops and watches {basalt.name(server)}.")
+        self.show_status()
+        self.refresh_preview()
+
+    def on_basalt_how(self, *_):
+        self.refresh_server_mode()
+        self.changed()
+
+    def refresh_server_mode(self):
+        """Shows what belongs to the chosen server and hides what is Strata's alone while Basalt is chosen."""
+        on = self.server_buttons["basalt"].isChecked()
+        how = self.basalt_how.currentData()
+        linux = sys.platform.startswith("linux")
+        self.basalt_box.setVisible(on)
+        self.unit_row.setVisible(how == "systemd")
+        self.command_row.setVisible(how == "command")
+        self.card_source.setVisible(not on)
+        self.name_row.setVisible(not on)
+        self.extra_row.setVisible(not on)
+        self.scope_row.setVisible(linux and (not on or how == "command"))
+        self.card_every.setVisible(not on or (linux and how == "command"))
+        self.btn_plan.setVisible(not on)
+        self.settings_note.setVisible(on)
+        for card in self.settings_cards:
+            card.setEnabled(not on)
+
+    def refresh_basalt_note(self, cfg: dict):
+        """One line under the Basalt fields: what the launcher found in them."""
+        b, bits = cfg["basalt"], []
+        program = basalt.find_program(b["folder"])
+        if b["folder"] or b["how"] == "command":
+            bits.append(f"Found {paths.short(program)}." if program else
+                        ("There is no bin/basalt in that folder." if b["folder"] else "Choose Basalt's program folder."))
+        if b["config"]:
+            conf = basalt.read_config(b["config"])
+            if conf["ok"]:
+                bits.append(f"The config serves {', '.join(conf['models']) or 'a model'}" + (f" on port {conf['port']}." if conf["port"] else
+                            f". It names no port, so the port on the Settings tab ({self.cfg['values'].get('port', 8080)}) is used."))
+            else:
+                bits.append(conf["problem"])
+        else:
+            bits.append("Choose Basalt's config file: the launcher reads Basalt's port from it.")
+        if b["key_file"]:
+            bits.append("The API-key file is there." if Path(b["key_file"]).expanduser().is_file() else "The API-key file is not there.")
+        self.basalt_note.setText(" ".join(bits))
+        built = basalt.direct_command(dict(cfg, basalt=dict(b, command="")))
+        self.basalt_command_edit.setPlaceholderText(command.printable(built) if built else "for example /path/to/basalt/bin/basalt serve --config basalt.json")
+
+    def on_fill_from_unit(self):
+        """Reads the systemd service's own file and fills in the Basalt fields it names. One short program, never two."""
+        unit = self.basalt_unit_edit.text().strip()
+        if not unit:
+            self.say("Enter the name of the service first, for example basalt.service.", "warn")
+            return
+        cmd = basalt.unit_command({"basalt": {"unit": unit}}, "cat")
+
+        def work():
+            try:
+                code, out = self.runner.capture(cmd, timeout=15, job="unit-cat")
+            except Busy:
+                return
+            self.bridge.unit.emit(unit, code, out)
+        threading.Thread(target=work, daemon=True, name="unit-cat").start()
+
+    def on_unit(self, unit: str, code: int, out: str):
+        found = basalt.fields_from_unit(out) if code == 0 else {}
+        if not found:
+            self.say(f"systemd has no user service {unit} that starts Basalt. Check the name with: systemctl --user list-units 'basalt*'", "warn")
+            return
+        edits = {"folder": self.basalt_folder_edit, "config": self.basalt_config_edit, "key_file": self.basalt_key_edit, "log": self.basalt_log_edit}
+        for key, value in found.items():
+            edits[key].setText(value)
+        said = {"folder": "the program folder", "config": "the config file", "key_file": "the API-key file", "log": "the log file"}
+        self.say(f"Filled in from {unit}: " + ", ".join(said[k] for k in found) + ". Press Save to keep them.")
+
     def pick_into(self, edit: QLineEdit, folder: bool):
         start = edit.text() or str(Path.home())
         if folder:
@@ -891,6 +1110,11 @@ class MainWindow(QMainWindow):
         cfg["source"] = {"kind": kind, "family": self.family_edit.text().strip(), "model": self.model_combo.currentText().strip(),
                          "model_path": self.files_edit.text().strip(), "preset": self.preset_combo.currentText().strip(),
                          "data_dir": self.data_edit.text().strip()}
+        cfg["server"] = "basalt" if self.server_buttons["basalt"].isChecked() else "strata"
+        cfg["basalt"] = {"folder": self.basalt_folder_edit.text().strip(), "config": self.basalt_config_edit.text().strip(),
+                         "key_file": self.basalt_key_edit.text().strip(), "log": self.basalt_log_edit.text().strip(),
+                         "how": self.basalt_how.currentData() or "command", "unit": self.basalt_unit_edit.text().strip(),
+                         "command": self.basalt_command_edit.text().strip()}
         cfg["preset_name"] = self.name_edit.text().strip() or config.DEFAULTS["preset_name"]
         cfg["extra_flags"] = self.extra_edit.text().strip()
         cfg["own_scope"] = self.scope_switch.isChecked()
@@ -905,7 +1129,10 @@ class MainWindow(QMainWindow):
 
     def refresh_preview(self):
         cfg = self.collect()
-        if not cfg.get("strata_command"):
+        self.refresh_basalt_note(cfg)
+        if cfg["server"] == "basalt":
+            self.preview.setText(basalt.start_text(cfg))
+        elif not cfg.get("strata_command"):
             self.preview.setText("Choose where Strata is first.")
         else:
             self.preview.setText(command.printable(command.launch_command(cfg, self.opts)))
@@ -1107,10 +1334,11 @@ class MainWindow(QMainWindow):
     # ------------------------------------------------------------------ Save, Start, Stop
     def refresh_buttons(self):
         busy = self.busy is not None
+        ours = basalt.is_ours(self.chosen(), self.held())   # Start and Stop never reach the server the launcher is not set to
         self.btn_save.setEnabled(not busy and self.dirty)
         self.btn_start.setEnabled(not busy)
-        self.btn_start.setText("Restart with these settings" if self.running else "Start")
-        self.btn_stop.setEnabled(not busy and self.running)
+        self.btn_start.setText("Restart with these settings" if self.running and ours else "Start")
+        self.btn_stop.setEnabled(not busy and self.running and ours)
         self.btn_open.setEnabled(bool(self.sample.get("health")))
         h = self.sample.get("health") or {}
         self.btn_key.setVisible(bool(h.get("api_key")))
@@ -1132,6 +1360,13 @@ class MainWindow(QMainWindow):
 
     def can_run(self) -> bool:
         cfg = self.collect()
+        if cfg["server"] == "basalt":
+            why = basalt.problem(cfg)
+            if why:
+                self.say(why, "warn")
+                self.tabs.setCurrentIndex(TABS.index("setup"))
+                return False
+            return True
         if not cfg.get("strata_command"):
             self.say("Choose where Strata is first, on the Setup tab.", "warn")
             self.tabs.setCurrentIndex(TABS.index("setup"))
@@ -1179,6 +1414,9 @@ class MainWindow(QMainWindow):
         return strata.parse_plan(out)
 
     def on_plan(self):
+        if self.collect()["server"] == "basalt":
+            self.say("Basalt has no plan to ask for: it starts with its own config file.")
+            return
         if not self.can_run():
             return
         cfg = self.collect()
@@ -1198,13 +1436,25 @@ class MainWindow(QMainWindow):
     def on_start(self, *_, confirmed: bool = False):
         if self.busy is not None or not self.can_run():
             return
+        wanted = self.collect()
+        url = serverctl.url_for(wanted, self.opts)
+        port, chosen = serverctl.port_of(url), wanted["server"]
+        why = basalt.start_refusal(chosen, self.held(url), port)       # what the last reading saw; checked again below
+        if why:
+            self.say(why, "warn")
+            return
         self.on_save()
         cfg = dict(self.cfg)
-        url = self.url()
+        if chosen == "basalt":
+            self.start_basalt(cfg, url, port)
+            return
         if not confirmed:
             self.say("Starting. Strata is asked for its plan first.")
 
         def work():
+            why = basalt.start_refusal("strata", serverctl.holder(url), port)
+            if why:
+                return False, why
             if not confirmed:
                 plan = self._plan(cfg)
                 if plan is not None and not plan["ok"]:
@@ -1229,6 +1479,21 @@ class MainWindow(QMainWindow):
             return False, f"Strata started, but nothing answers at {url}. Check the port on the Settings tab."
         self.action("Starting…", work)
 
+    def start_basalt(self, cfg: dict, url: str, port):
+        restart = self.held(url) == "basalt"
+        self.say(("Restarting Basalt" if restart else "Starting Basalt") +
+                 (f" through systemd ({cfg['basalt']['unit']})." if cfg["basalt"]["how"] == "systemd" else "."))
+
+        def work():
+            held = serverctl.holder(url)                     # asked again now: the port may have changed hands
+            why = basalt.start_refusal("basalt", held, port)
+            if why:
+                return False, why
+            ok, message = self.basalt_ctl.start(cfg, url, self.say_launch, restart=held == "basalt")
+            self.sampler.nudge()
+            return ok, message
+        self.action("Starting…", work)
+
     def on_ask(self, plan: dict):
         """A start would download something: nothing is downloaded without a yes."""
         text = (f"Starting {plan['title'] or 'this model'} needs a download of about {plan['download_gb']:.1f} GB.\n\n"
@@ -1243,12 +1508,35 @@ class MainWindow(QMainWindow):
         self.say_from_thread(line, "warn" if line.startswith("[!]") else "launcher")
 
     def on_stop(self, *_):
-        if self.busy is not None or not self.cfg.get("strata_command"):
+        if self.busy is not None:
+            return
+        cfg = dict(self.cfg)
+        wanted = self.collect()                              # the Basalt fields as the Setup tab shows them
+        cfg["server"], cfg["basalt"] = wanted["server"], wanted["basalt"]
+        url = serverctl.url_for(cfg, self.opts)
+        port = serverctl.port_of(url)
+        why = basalt.stop_refusal(cfg["server"], self.held(url), port)
+        if why:
+            self.say(why, "warn")
+            return
+        if cfg["server"] == "basalt":
+            self.was_ready = False
+
+            def stop_basalt():
+                why = basalt.stop_refusal("basalt", serverctl.holder(url), port)
+                if why:
+                    return False, why
+                return self.basalt_ctl.stop(cfg, url, self.say_launch)
+            self.action("Stopping…", stop_basalt)
+            return
+        if not cfg.get("strata_command"):
             return
         self.was_ready = False
-        cfg = dict(self.cfg)
 
         def work():
+            why = basalt.stop_refusal("strata", serverctl.holder(url), port)
+            if why:
+                return False, why
             code = self.runner.stream(command.stop_command(cfg), self.say_launch, job="launch")
             if code == 0:
                 return True, "Strata is stopped. Its memory is free again."
@@ -1257,6 +1545,12 @@ class MainWindow(QMainWindow):
 
     def on_key(self):
         cfg = dict(self.cfg)
+        if self.held() == "basalt" or (self.chosen() == "basalt" and not self.held()):
+            key = basalt.read_key(self.collect()["basalt"]["key_file"])     # read here and put on the clipboard; never logged
+            if key:
+                QGuiApplication.clipboard().setText(key)
+            self.say("The API key is on the clipboard." if key else "Basalt's API-key file gave no key. Choose it on the Setup tab.")
+            return
         if not cfg.get("strata_command"):
             return
 
@@ -1280,7 +1574,7 @@ class MainWindow(QMainWindow):
             self.log_add(records)
         if s is not None:
             found = s.get("engine_log")
-            if found and found != self.cfg.get("engine_log"):
+            if found and found != self.cfg.get("engine_log") and self.chosen() == "strata":     # Strata's log, remembered
                 self.cfg["engine_log"] = found
                 self.save_cfg()
             self.refresh_live(s)
@@ -1292,14 +1586,16 @@ class MainWindow(QMainWindow):
 
     def why_gone(self):
         """A plain sentence for a server that disappeared without Stop. Linux can say if memory ran out."""
+        who = self.server_name(self.last_seen)
+
         def work():
-            text = "Strata stopped by itself. The Log tab may say why."
+            text = f"{who} stopped by itself. The Log tab may say why."
             if sys.platform.startswith("linux") and shutil.which("journalctl"):
                 try:
-                    _code, out = self.runner.capture(["journalctl", "-k", "--since", "-10min", "--no-pager", "-g", "Out of memory: Killed process .*strata"],
+                    _code, out = self.runner.capture(["journalctl", "-k", "--since", "-10min", "--no-pager", "-g", "Out of memory: Killed process .*(strata|basalt)"],
                                                      timeout=10, job="why")
                     if "Out of memory" in out:
-                        text = "Strata was stopped by Linux because the PC ran out of memory. Close other programs, or choose a smaller context, and start again."
+                        text = f"{who} was stopped by Linux because the PC ran out of memory. Close other programs, or choose a smaller context, and start again."
                 except Busy:
                     pass
             self.say_from_thread(text, "error")
@@ -1314,25 +1610,43 @@ class MainWindow(QMainWindow):
             self.why_gone()
         # "Ready" is only noted from a reading taken after the last Stop finished: the reading from the second
         # before would still show the server and make a wanted stop look like a crash.
+        url, c = self.url(), self.colours
+        held = self.held(url)
         if state["kind"] in ("idle", "busy") and not self.busy and s.get("at", 0) > self.stopped_at:
             self.was_ready = True
+            self.last_seen = held
         self.running = now_running
-        url, c = self.url(), self.colours
+        who = self.server_name(held) if held else ""
+        self.server_badge.setText(who)
+        self.server_badge.setVisible(bool(who))
+        ours = basalt.is_ours(self.chosen(), held)
         if self.busy:
             waiting = ("Strata is downloading and testing its new version. This can take several minutes."
                        if self.busy.startswith("Updating") else "Please wait. Loading a model can take a minute or more.")
+            if state["kind"] == "loading" and state.get("percent") is not None:
+                waiting = f"{who} is loading {html.escape(state['model'])}: {state['percent']:.0f}%."
             title, sub, colour = self.busy, waiting, c["warning"]
         elif state["kind"] in ("idle", "busy"):
             title = (state["phase"].capitalize() + "…") if state["kind"] == "busy" else "Running"
-            sub = f'{html.escape(state["model"])} at <a href="{html.escape(url)}/" style="color:{c["accent"]}">{html.escape(url)}</a>'
-            if self.cfg["values"].get("access") not in (None, "", "local"):
+            sub = f'{who}: {html.escape(state["model"])} at <a href="{html.escape(url)}/" style="color:{c["accent"]}">{html.escape(url)}</a>'
+            if self.cfg["values"].get("access") not in (None, "", "local") and held != "basalt":
                 sub += "  ·  open beyond this computer"
             if state["api_key"]:
                 sub += "  ·  API key needed"
             colour = c["accent"] if state["kind"] == "busy" else c["ok"]
+            if not ours:
+                sub += (f"<br><b>The launcher is set to {basalt.name(self.chosen())}</b>, so Start and Stop leave {who} alone. "
+                        f"To control {who}, choose it under Server on the Setup tab.")
+                colour = c["warning"]
+        elif state["kind"] == "loading" and state.get("model"):
+            pct = state.get("percent")
+            title, colour = "Loading the model", c["warning"]
+            sub = f"{who} is loading {html.escape(state['model'])}" + (f": {pct:.0f}%" if pct is not None else "") + "."
         elif state["kind"] == "loading":
             title, sub, colour = "Starting or stopping", "The engine is in memory but does not answer yet.", c["warning"]
-        elif not self.cfg.get("strata_command"):
+        elif self.chosen() == "basalt" and basalt.problem(self.cfg):
+            title, sub, colour = "Not set up yet", "Open the Setup tab and choose how Basalt is started.", c["dim"]
+        elif self.chosen() == "strata" and not self.cfg.get("strata_command"):
             title, sub, colour = "Not set up yet", "Open the Setup tab and choose where Strata is.", c["dim"]
         else:
             title, sub, colour = "Stopped", "Press Start to load the model.", c["dim"]
@@ -1380,8 +1694,9 @@ class MainWindow(QMainWindow):
             tile.set(*vals[k])
         eng = (s.get("metrics") or {}).get("engine") or {}
         version = getattr(run, "engine", None) or eng.get("engine") or eng.get("version")
-        started = getattr(run, "started", None)
-        self.run_rows["engine"].setText((str(version) if version else "-") + (f", started {started}" if started else ""))
+        started = getattr(run, "started", None) or eng.get("started")
+        name = "Basalt " if eng.get("server") == "basalt" else ""
+        self.run_rows["engine"].setText((name + str(version) if version else "-") + (f", started {started}" if started else ""))
         context = getattr(run, "context", None) or eng.get("max_context")
         slots = getattr(run, "slots", None) if getattr(run, "context", None) else eng.get("conversation_cache_slots")
         self.run_rows["context"].setText(f"{context // 1024}K tokens" + (f", {plural(slots, 'slot')}" if slots else "") if context else "-")
@@ -1389,7 +1704,7 @@ class MainWindow(QMainWindow):
                                              (getattr(run, "ram_gib", None), "RAM")) if g]
         total = getattr(run, "total_gib", None)
         self.run_rows["model"].setText(((f"{total:.1f} GiB = " if total else "") + " + ".join(parts) + " GiB") if parts else "-")
-        pcie = getattr(run, "pcie", None)
+        pcie = getattr(run, "pcie", None) or eng.get("link_gbps")
         self.run_rows["link"].setText(f"{pcie:.1f} GB/s" if pcie else "-")
         checks = getattr(run, "checks", 0)
         self.run_rows["watch"].setText(f"{checks:,} one-token checks, not counted as answers" if checks else "-")
@@ -1437,6 +1752,7 @@ class MainWindow(QMainWindow):
         else:
             note = (f"{plural(state['slots'], 'slot')} free" if state["slots"] else "ready") if state["has_metrics"] else \
                    ("ready (live figures need the API key)" if state["denied"] else "ready")
+            note = state.get("note") or note
             t["state"].set("Idle", note)
             t["speed"].set("-", "waiting for a request")
             self.refresh_idle_speed(summary)
@@ -1506,8 +1822,9 @@ class MainWindow(QMainWindow):
         if s.get("ram_total"):
             used = s["ram_total"] - s["ram_avail"]
             eng = (s.get("eng_locked") or 0) + (s.get("eng_work") or 0)
-            note = (f"Strata's engine: {eng:.1f} GiB" + (f", plus {s['eng_files']:.1f} GiB of model files kept in memory" if (s.get("eng_files") or 0) > 0.1 else "")
-                    if s.get("engine_pid") else "Strata's engine is not running")
+            who = self.server_name(self.held() or self.last_seen)
+            note = (f"{who}'s engine: {eng:.1f} GiB" + (f", plus {s['eng_files']:.1f} GiB of model files kept in memory" if (s.get("eng_files") or 0) > 0.1 else "")
+                    if s.get("engine_pid") else f"{who}'s engine is not running")
             self.meter("ram", "RAM in use", (2,)).set(used / s["ram_total"], f"{used:.1f} of {s['ram_total']:.1f} GiB", note)
         if s.get("swap_total"):
             used = s["swap_total"] - s["swap_free"]

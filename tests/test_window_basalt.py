@@ -127,6 +127,26 @@ def test_basalt_started_by_the_launcher_with_a_command(basalt_env):
         close(win)
 
 
+def test_a_basalt_whose_engine_ended_is_not_called_running(basalt_env):
+    import signal
+    write_config(basalt_env, how="command")
+    win = open_window()
+    try:
+        win.btn_start.click()
+        assert pump(lambda: ready(win), 30) and pump(lambda: win.was_ready, 5)
+        serverctl.basalt_processes(basalt_env["port"])[0].send_signal(signal.SIGUSR1)       # the engine ends, the server answers on
+        assert pump(lambda: win.status_title.text() == "Model not loaded", 10)
+        assert "no model is loaded" in win.status_sub.text() and "Press Restart" in win.status_sub.text()
+        assert said(win, "its model is no longer loaded", "error") and win.now_tiles["state"].value.text() == "Not loaded"
+        assert win.btn_stop.isEnabled() and win.btn_start.text() == "Restart with these settings"
+        win.btn_start.click()                                # Restart loads it again
+        assert pump(lambda: win.busy is None and win.status_title.text() in ("Running", "Reading the prompt…", "Answering…"), 30)
+        win.btn_stop.click()
+        assert pump(lambda: win.busy is None and not win.sample.get("health"), 30)
+    finally:
+        close(win)
+
+
 def test_a_failed_basalt_start_says_so(basalt_env, monkeypatch):
     monkeypatch.setenv("FAKE_BASALT_FAIL", "1")
     write_config(basalt_env, how="command")

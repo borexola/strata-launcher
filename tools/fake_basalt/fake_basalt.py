@@ -10,7 +10,8 @@ shape (both need the key when a key file is given), and pretends to answer one r
 log to its output in Basalt's wording, and ends cleanly on SIGTERM.
 
 Environment switches for tests: FAKE_BASALT_LOAD_S (pretend loading time, default 1.0), FAKE_BASALT_FAIL=1 (the load
-fails and the program ends), FAKE_BASALT_HOLD (stay in one phase: idle, reading, generating).
+fails and the program ends), FAKE_BASALT_HOLD (stay in one phase: idle, reading, generating). SIGUSR1 pretends
+that the engine ended: the server keeps answering, with no model loaded.
 """
 
 from __future__ import annotations
@@ -47,6 +48,7 @@ class World:
         self.hold = os.environ.get("FAKE_BASALT_HOLD", "")
         self.t0 = time.time()
         self.loaded_at = None
+        self.engine_gone = False
         self.rng = random.Random(11)
         self.requests: list[dict] = []
         self.totals = {"prompt_tokens": 0, "output_tokens": 0}
@@ -77,6 +79,8 @@ class World:
     def phase(self):
         if self.loading():
             return "loading", 0.0, 1.0, -1
+        if self.engine_gone:
+            return "unloaded", 0.0, 1.0, -1
         if self.hold:
             return self.hold, 1.0 + (time.time() - self.loaded_at) % 5.0, 8.0, 0
         el = time.time() - self.loaded_at
@@ -122,7 +126,8 @@ class World:
     # ----- the answers -----
     def health(self):
         return {"status": "ok", "max_context": self.context, "model": self.model, "images": False, "api_key": bool(self.key),
-                "loaded": not self.loading(), "loading": self.loading(), "service": "basalt", "percent": self.percent(), "swap": None}
+                "loaded": not self.loading() and not self.engine_gone, "loading": self.loading(), "service": "basalt",
+                "percent": self.percent(), "swap": None}
 
     def live(self):
         name, at, dur, _n = self.phase()
@@ -219,6 +224,12 @@ def serve(args: list[str]) -> int:
         say("[server] stopping (Ctrl+C again to force)")
         threading.Thread(target=server.shutdown, daemon=True).start()
     signal.signal(signal.SIGTERM, end)
+
+    def engine_ends(_signum, _frame):
+        world.engine_gone = True
+        say("basalt: warning: RAM critical: 1015 MiB free, hard floor 1024 MiB (pretended, for a test)")
+    if hasattr(signal, "SIGUSR1"):
+        signal.signal(signal.SIGUSR1, engine_ends)
     if hasattr(signal, "SIGINT"):
         signal.signal(signal.SIGINT, end)
     threading.Thread(target=world.load, daemon=True).start()

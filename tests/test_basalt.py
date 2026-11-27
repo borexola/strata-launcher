@@ -168,8 +168,10 @@ def test_basalt_states_while_it_loads_or_rests():
     assert live_state(loading) == {"kind": "loading", "model": "demo-q3", "percent": 42, "api_key": False}
     idle = dict(METRICS, live={"state": "unloaded", "slots": {"total": 1, "active": 0}})
     s = {"health": {"service": "basalt", "model": "demo-q3", "loaded": False, "loading": False}, "metrics": basalt.normalize(idle)}
-    state = live_state(s)
-    assert state["kind"] == "idle" and "unloaded" in state["note"]
+    assert live_state(s) == {"kind": "unloaded", "model": "demo-q3", "api_key": False}     # answers, but no model: not "running"
+    asleep = dict(METRICS, live={"state": "asleep", "slots": {"total": 1, "active": 0}})
+    s = {"health": {"service": "basalt", "model": "demo-q3", "loaded": True, "loading": False}, "metrics": basalt.normalize(asleep)}
+    assert live_state(s)["kind"] == "idle" and "asleep" in live_state(s)["note"]
     strata = {"health": {"service": "strata", "model": "x", "loaded": False, "loading": True}, "metrics": {}}   # Strata's path is unchanged
     assert live_state(strata)["kind"] == "idle"
     assert basalt.normalize(None) is None and basalt.normalize({})["live"]["state"] == "idle"

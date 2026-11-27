@@ -12,7 +12,8 @@ MIB = 2**20
 def live_state(sample: dict) -> dict:
     """What the server is doing right now.
 
-    kind: "stopped" (no server, no engine), "loading" (engine in memory, no answer yet), "idle", "busy".
+    kind: "stopped" (no server, no engine), "loading" (engine in memory, no answer yet), "idle", "busy", and for Basalt
+    also "unloaded": its server answers, but no model is loaded (its engine ended, or it unloaded the model).
     """
     h = sample.get("health")
     m = sample.get("metrics") or {}
@@ -21,13 +22,14 @@ def live_state(sample: dict) -> dict:
         return {"kind": "loading" if sample.get("engine_pid") else "stopped"}
     if h.get("service") == "basalt" and h.get("loading"):        # Basalt answers while it loads; Strata only once loaded
         return {"kind": "loading", "model": str(h.get("model") or "the model"), "percent": h.get("percent"), "api_key": bool(h.get("api_key"))}
+    if h.get("service") == "basalt" and h.get("loaded") is False:   # it answers, but there is no model to answer with
+        return {"kind": "unloaded", "model": str(h.get("model") or "the model"), "api_key": bool(h.get("api_key"))}
     busy = bool(live.get("running")) or live.get("state") not in (None, "idle")
     out = {"kind": "busy" if busy else "idle", "model": str(h.get("model") or "the model"), "api_key": bool(h.get("api_key")),
            "has_metrics": bool(m), "denied": bool(sample.get("metrics_denied")),
            "slots": live.get("parallel") or (m.get("engine") or {}).get("conversation_cache_slots")}
-    basalt_state = (m.get("basalt") or {}).get("state") or ("unloaded" if h.get("service") == "basalt" and h.get("loaded") is False else None)
-    if not busy and basalt_state in ("unloaded", "asleep"):
-        out["note"] = "the model is unloaded; it loads at the next request" if basalt_state == "unloaded" else "asleep; it wakes at the next request"
+    if not busy and (m.get("basalt") or {}).get("state") == "asleep":
+        out["note"] = "asleep; it wakes at the next request"
     if not busy:
         return out
     phase = str(live.get("phase") or live.get("state") or "working")

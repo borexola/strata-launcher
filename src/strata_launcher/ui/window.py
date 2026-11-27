@@ -1612,6 +1612,10 @@ class MainWindow(QMainWindow):
         # before would still show the server and make a wanted stop look like a crash.
         url, c = self.url(), self.colours
         held = self.held(url)
+        if self.was_ready and state["kind"] == "unloaded" and not self.busy:
+            self.was_ready = False                           # the server still answers, but its model is gone
+            self.say(f"{self.server_name(held)} still answers at {url}, but its model is no longer loaded: its engine ended. "
+                     f"{self.server_name(held)}'s messages on the Log tab may say why.", "error")
         if state["kind"] in ("idle", "busy") and not self.busy and s.get("at", 0) > self.stopped_at:
             self.was_ready = True
             self.last_seen = held
@@ -1638,6 +1642,12 @@ class MainWindow(QMainWindow):
                 sub += (f"<br><b>The launcher is set to {basalt.name(self.chosen())}</b>, so Start and Stop leave {who} alone. "
                         f"To control {who}, choose it under Server on the Setup tab.")
                 colour = c["warning"]
+        elif state["kind"] == "unloaded":
+            title, colour = "Model not loaded", c["warning"]
+            sub = (f'{who} answers at <a href="{html.escape(url)}/" style="color:{c["accent"]}">{html.escape(url)}</a>, '
+                   f'but no model is loaded: its engine is not running.')
+            sub += (" Press Restart to load it again." if ours else
+                    f"<br><b>The launcher is set to {basalt.name(self.chosen())}</b>, so Start and Stop leave {who} alone.")
         elif state["kind"] == "loading" and state.get("model"):
             pct = state.get("percent")
             title, colour = "Loading the model", c["warning"]
@@ -1726,8 +1736,9 @@ class MainWindow(QMainWindow):
 
         # "Right now" tiles
         t = self.now_tiles
-        if state["kind"] in ("stopped", "loading"):
-            t["state"].set("Stopped" if state["kind"] == "stopped" else "Loading", "")
+        if state["kind"] in ("stopped", "loading", "unloaded"):
+            t["state"].set({"stopped": "Stopped", "loading": "Loading", "unloaded": "Not loaded"}[state["kind"]],
+                           "the server answers, its engine does not" if state["kind"] == "unloaded" else "")
             t["speed"].set("-", "")
             self.refresh_idle_speed(summary)
         elif state["kind"] == "busy":

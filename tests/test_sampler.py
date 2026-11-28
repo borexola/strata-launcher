@@ -173,3 +173,22 @@ def test_fake_strata_refuses_and_plans(fake_env):
     assert [m["id"] for m in models] == ["demo-q4", "demo-q2"]
     presets = strata.parse_presets(runner.capture(command.presets_command(cfg))[1])
     assert presets and json.dumps(presets)
+
+
+def test_a_basalt_engine_on_another_port_is_not_ours(tmp_path):
+    from strata_launcher.sampler import engine_port
+    conf = tmp_path / "b.json"
+    conf.write_text('{"server": {"port": 9123}}')
+
+    class P:
+        def __init__(self, words, parent=None):
+            self.words, self._parent = words, parent
+
+        def cmdline(self):
+            return self.words
+
+        def parent(self):
+            return self._parent
+    server = P(["python", "-m", "serve.server", "--engine-bin", "/x/bin/basalt", "--config", str(conf)])
+    assert engine_port(P(["/x/bin/basalt", "--serve"], server)) == 9123
+    assert engine_port(P(["strata-host"], P(["strata", "serve", "--port", "8080"]))) == 8080

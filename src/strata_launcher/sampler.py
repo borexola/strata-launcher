@@ -329,11 +329,13 @@ def port_in(cmdline: list[str]) -> int | None:
 
 
 def engine_port(p) -> int | None:
-    """The port an engine's server listens on: Strata's server starts the engine and has --port on its command line."""
+    """The port an engine's server listens on: Strata's server starts the engine and has --port on its command line;
+    Basalt's server has --config, and the port is in that file."""
     try:
         for parent in [p.parent(), p.parent().parent() if p.parent() else None]:
             if parent is not None:
-                port = port_in(parent.cmdline())
+                words = parent.cmdline()
+                port = port_in(words) or basalt.read_config(basalt.flag(words, "--config") or "").get("port")
                 if port:
                     return port
     except (psutil.Error, AttributeError):

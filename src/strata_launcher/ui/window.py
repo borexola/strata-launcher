@@ -60,6 +60,7 @@ class Bridge(QObject):
     fetched = Signal(str, str)       # (path of a downloaded update, error text)
     strata_update = Signal(object, bool)    # (what Strata's updater found or None, asked by hand)
     unit = Signal(str, int, str)     # (systemd unit, exit code, what `systemctl --user cat` printed)
+    running = Signal(str, dict)      # (the server found on its port when the window opened, what Basalt tells about itself)
 
 
 def scroll(inner: QWidget) -> QScrollArea:
@@ -144,6 +145,7 @@ class MainWindow(QMainWindow):
                                gpu=gpu if gpu is not None else GpuWatch(self.runner, cfg.get("nvidia_smi", "")), log=self.file_log)
         self.push_target()
         self.sampler.start()
+        self.follow_running()
         if cfg.get("strata_command"):
             self.load_info()
         if updates.due(cfg):
@@ -712,6 +714,7 @@ class MainWindow(QMainWindow):
         b.fetched.connect(self.on_fetched)
         b.strata_update.connect(self.on_strata_checked)
         b.unit.connect(self.on_unit)
+        b.running.connect(self.on_running)
         self.btn_save.clicked.connect(self.on_save)
         self.btn_start.clicked.connect(self.on_start)
         self.btn_stop.clicked.connect(self.on_stop)
@@ -918,7 +921,7 @@ class MainWindow(QMainWindow):
             edit.setText(os.path.normpath(path))
 
     # ----- the server: Strata or Basalt -----
-    def on_server(self, *_):
+    def on_server(self, *_, why: str = ""):
         """The Strata / Basalt choice takes effect and is saved at once: it decides what the window watches and controls."""
         if self.loading:
             return
@@ -930,9 +933,62 @@ class MainWindow(QMainWindow):
         self.save_cfg()
         self.push_target()
         self.refresh_server_mode()
-        self.say(f"The launcher now starts, stops and watches {basalt.name(server)}.")
+        self.say(why or f"The launcher now starts, stops and watches {basalt.name(server)}.")
         self.show_status()
         self.refresh_preview()
+
+    # ----- when the window opens: the server that runs, else the one chosen last -----
+    def follow_running(self):
+        """Asks, once, which server answers where Strata and where Basalt would serve. One background thread, at most
+        two web requests and a look at Basalt's process; no program is started."""
+        urls = {s: serverctl.url_for(dict(self.cfg, server=s), self.opts) for s in ("strata", "basalt")}
+
+        def work():
+            held = {url: serverctl.holder(url) for url in dict.fromkeys(urls.values())}
+            running = [s for s in ("basalt", "strata") if held.get(urls[s]) == s]
+            server = running[0] if len(running) == 1 else ""
+            about = serverctl.describe_basalt(serverctl.port_of(urls["basalt"])) if server == "basalt" else {}
+            self.bridge.running.emit(server, about)
+        threading.Thread(target=work, daemon=True, name="follow").start()
+
+    def on_running(self, server: str, about: dict):
+        """A PC runs one server at a time: the window opens set to the one that runs. With none running it keeps the
+        choice made last. Basalt fields that are still empty are filled in from the running Basalt."""
+        if not server or self.busy is not None:
+            return
+        filled = self.fill_basalt(about) if server == "basalt" else []
+        note = (" Read from the running Basalt: " + ", ".join(filled) + ".") if filled else ""
+        if server != self.chosen():
+            was = basalt.name(self.chosen())
+            self.server_buttons[server].setChecked(True)
+            self.on_server(why=f"{basalt.name(server)} is serving, so the launcher is set to {basalt.name(server)} now (it was set to {was}).{note}")
+        elif filled:
+            self.cfg["basalt"] = self.collect()["basalt"]
+            self.save_cfg()
+            self.push_target()
+            self.refresh_preview()
+            self.say(note.strip())
+
+    def fill_basalt(self, about: dict) -> list[str]:
+        """Puts what the running Basalt told into the Basalt fields that are empty. Returns what was filled in."""
+        edits = {"unit": (self.basalt_unit_edit, "the service"), "folder": (self.basalt_folder_edit, "the program folder"),
+                 "config": (self.basalt_config_edit, "the config file"), "key_file": (self.basalt_key_edit, "the API-key file"),
+                 "log": (self.basalt_log_edit, "the log file")}
+        filled = []
+        self.loading = True                                  # filling in is not an edit of the person's
+        try:
+            for key, (edit, words) in edits.items():
+                if about.get(key) and not edit.text().strip():
+                    edit.setText(about[key])
+                    filled.append(words + (f" {about[key]}" if key == "unit" else ""))
+            if about.get("unit") and self.basalt_how.findData("systemd") >= 0 and not self.cfg["basalt"].get("unit"):
+                self.basalt_how.setCurrentIndex(self.basalt_how.findData("systemd"))
+            elif not about.get("unit") and not self.cfg["basalt"].get("unit") and not self.cfg["basalt"].get("command"):
+                self.basalt_how.setCurrentIndex(self.basalt_how.findData("command"))
+        finally:
+            self.loading = False
+        self.refresh_server_mode()
+        return filled
 
     def on_basalt_how(self, *_):
         self.refresh_server_mode()

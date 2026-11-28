@@ -7,9 +7,11 @@ that listens on the port. Every program goes through proc.Runner, so the self-te
 
 from __future__ import annotations
 
+import os
 import re
 import socket
 import subprocess
+import sys
 import time
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -71,6 +73,74 @@ def basalt_processes(port: int | None) -> list:
             continue
         if "basalt" in words or "serve.server" in words:
             out.append(p)
+    return out
+
+
+def unit_of(pid: int, proc_root: str = "/proc") -> str:
+    """Linux: the systemd user service a program runs in (from its cgroup), or "" when it runs in none."""
+    try:
+        with open(f"{proc_root}/{pid}/cgroup", encoding="utf-8") as f:
+            for line in f:
+                path = line.rstrip("\n").split(":", 2)[-1]
+                if "/user@" in path:
+                    last = path.rstrip("/").rsplit("/", 1)[-1]
+                    if last.endswith(".service") and not last.startswith("user@"):
+                        return last
+    except OSError:
+        pass
+    return ""
+
+
+UNIT_FOLDERS = ("~/.config/systemd/user", "~/.local/share/systemd/user", "/etc/systemd/user", "/usr/lib/systemd/user")
+
+
+def runs_basalt(unit: str, folders=UNIT_FOLDERS) -> bool:
+    """Whether a service is Basalt's: its name says so, or its unit file starts Basalt. A program started from a
+    terminal inherits that terminal's group, which may be some other service; that one is not taken for Basalt's."""
+    if "basalt" in unit.lower():
+        return True
+    for folder in folders:
+        try:
+            text = (Path(folder).expanduser() / unit).read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            continue
+        return "basalt" in " ".join(basalt.parse_unit(text)["exec"]).lower()
+    return False
+
+
+def describe_basalt(port: int | None) -> dict:
+    """What the Basalt serving on this port tells about itself: {"unit", "folder", "config", "key_file", "log"}, only
+    the parts found. Read from its command line, its cgroup and where its output goes; nothing is started or asked."""
+    procs = basalt_processes(port)
+    if not procs:
+        return {}
+    p, out = procs[0], {}
+    try:
+        words, cwd = p.cmdline(), p.cwd()
+    except psutil.Error:
+        return {}
+
+    def absolute(value: str) -> str:
+        v = Path(value).expanduser()
+        return str(v if v.is_absolute() else Path(cwd) / v)
+    for key, name in (("config", "--config"), ("key_file", "--api-key-file")):
+        value = basalt.flag(words, name)
+        if value:
+            out[key] = absolute(value)
+    program = basalt.flag(words, "--engine-bin") or (words[0] if words and Path(words[0]).name.lower().split(".")[0] == "basalt" else "")
+    if program:
+        prog = Path(absolute(program))
+        out["folder"] = str(prog.parent.parent if prog.parent.name == "bin" else prog.parent)
+    if sys.platform.startswith("linux"):
+        unit = unit_of(p.pid)
+        if unit and runs_basalt(unit):
+            out["unit"] = unit
+        try:
+            log = os.readlink(f"/proc/{p.pid}/fd/1")
+            if log.startswith("/") and not log.startswith("/dev/") and os.path.isfile(log):
+                out["log"] = log
+        except OSError:
+            pass
     return out
 
 

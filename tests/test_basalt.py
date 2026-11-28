@@ -189,3 +189,18 @@ def test_basalt_log_lines_in_plain_words():
     assert first("[server] live | s1 tg=661/2500 224.7t/s | total 225t/s")[0] == "detail"
     assert first("[server] stopped") == ("key", "Basalt stopped")
     assert not p.answers                                     # Basalt's answers are counted from its /metrics, not from its log
+
+
+def test_the_service_a_basalt_runs_in(tmp_path):
+    from strata_launcher import serverctl
+    (tmp_path / "7").mkdir()
+    (tmp_path / "7" / "cgroup").write_text("0::/user.slice/user-1000.slice/user@1000.service/app.slice/basalt.service\n")
+    assert serverctl.unit_of(7, str(tmp_path)) == "basalt.service"
+    (tmp_path / "7" / "cgroup").write_text("0::/user.slice/user-1000.slice/user@1000.service/app.slice/app-term-123.scope\n")
+    assert serverctl.unit_of(7, str(tmp_path)) == "" and serverctl.unit_of(8, str(tmp_path)) == ""
+    units = tmp_path / "units"
+    units.mkdir()
+    (units / "llm.service").write_text("[Service]\nExecStart=/opt/b/bin/basalt serve --config c.json\n")
+    (units / "shell.service").write_text("[Service]\nExecStart=/usr/bin/tmux new -d\n")
+    assert serverctl.runs_basalt("basalt.service", ()) and serverctl.runs_basalt("llm.service", (str(units),))
+    assert not serverctl.runs_basalt("shell.service", (str(units),)) and not serverctl.runs_basalt("other.service", (str(units),))

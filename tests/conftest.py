@@ -30,7 +30,7 @@ def pytest_sessionfinish(session, exitstatus):
         w.deleteLater()
     end = time.time() + 5
     while time.time() < end and any(t.name in ("sampler", "gpu", "action", "info", "why", "copy-key", "strata-update-check", "update-check",
-                                                                "unit-cat")
+                                                                "unit-cat", "follow")
                                     for t in threading.enumerate()):
         app.processEvents()
         time.sleep(0.05)

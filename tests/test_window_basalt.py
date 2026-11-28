@@ -160,16 +160,20 @@ def test_a_failed_basalt_start_says_so(basalt_env, monkeypatch):
         close(win)
 
 
-def test_basalt_will_not_start_while_strata_holds_the_port(basalt_env):
-    write_config(basalt_env)
+def test_opens_set_to_strata_when_strata_runs_and_basalt_then_will_not_start(basalt_env):
+    write_config(basalt_env)                                 # set to Basalt last time
     r = subprocess.run([sys.executable, str(FAKE_STRATA), "launch", "--model", "demo-q4", "--port", str(basalt_env["port"]), "--restart", "--yes", "--no-tui"],
                        capture_output=True, text=True)
     assert r.returncode == 0, r.stdout
     win = open_window()
     try:
-        assert pump(lambda: win.sample.get("server") == "strata", 15)
-        pump(lambda: False, 0.3)
-        assert win.server_badge.text() == "Strata" and "set to Basalt" in win.status_sub.text()
+        assert pump(lambda: win.chosen() == "strata", 10)    # a PC runs one: the window follows the one that runs
+        assert said(win, "Strata is serving, so the launcher is set to Strata now (it was set to Basalt)")
+        assert config.load(basalt_env["cfg_dir"] / "config.json")[0]["server"] == "strata"
+        assert pump(lambda: win.btn_stop.isEnabled(), 10) and win.server_badge.text() == "Strata"
+        win.server_buttons["basalt"].click()                  # the person's own choice afterwards is kept
+        pump(lambda: False, 1.5)
+        assert win.chosen() == "basalt" and "set to Basalt" in win.status_sub.text()
         assert not win.btn_stop.isEnabled() and win.btn_start.text() == "Start"
         win.btn_start.click()
         assert said(win, "Strata is serving on port", "warn") and win.busy is None
@@ -181,32 +185,44 @@ def test_basalt_will_not_start_while_strata_holds_the_port(basalt_env):
         subprocess.run([sys.executable, str(FAKE_STRATA), "launch", "--stop"], capture_output=True)
 
 
-def test_strata_will_not_start_while_basalt_holds_the_port_then_switch_and_stop(basalt_env):
-    write_config(basalt_env, server="strata")
+def test_opens_set_to_basalt_when_basalt_runs_and_reads_its_settings_from_it(basalt_env):
+    write_config(basalt_env, server="strata", config="", key_file="", log="", unit="")    # Basalt never set up here
     r = subprocess.run([basalt_env["systemctl"], "--user", "start", basalt_env["unit"]], capture_output=True, text=True)
     assert r.returncode == 0, r.stderr
     assert pump(lambda: (http_json(basalt_env["url"] + "/health")[1] or {}).get("loaded"), 15)
     win = open_window()
     try:
-        assert win.server_buttons["strata"].isChecked() and win.basalt_box.isHidden() and not win.card_source.isHidden()
-        assert pump(lambda: win.sample.get("server") == "basalt", 15)
-        pump(lambda: False, 0.3)
-        assert win.status_title.text() in ("Running", "Reading the prompt…", "Answering…") and win.server_badge.text() == "Basalt"
-        assert "The launcher is set to Strata" in win.status_sub.text() and not win.btn_stop.isEnabled()
-        assert pump(lambda: bool(win.sample.get("metrics")), 10)     # Basalt's key file still opens its figures
+        assert pump(lambda: win.chosen() == "basalt", 10)
+        assert said(win, "Basalt is serving, so the launcher is set to Basalt now (it was set to Strata). Read from the running Basalt:")
+        saved = config.load(basalt_env["cfg_dir"] / "config.json")[0]
+        assert saved["server"] == "basalt" and saved["basalt"]["config"] == basalt_env["config"]
+        assert saved["basalt"]["key_file"] == basalt_env["key_file"] and saved["basalt"]["log"] == basalt_env["log"]
+        assert not win.dirty                                 # filling in is not an unsaved edit
+        assert pump(lambda: bool(win.sample.get("metrics")), 10)     # the key file found this way opens Basalt's figures
+        assert pump(lambda: win.btn_stop.isEnabled(), 5) and "set to" not in win.status_sub.text()
+        win.server_buttons["strata"].click()                  # the person picks Strata: kept, and Strata is refused
+        pump(lambda: False, 1.5)
+        assert win.chosen() == "strata" and "The launcher is set to Strata" in win.status_sub.text() and not win.btn_stop.isEnabled()
         win.btn_start.click()
         assert said(win, f"Basalt is serving on port {basalt_env['port']}, so Strata cannot start there", "warn")
         assert win.busy is None and not said(win, "Starting. Strata is asked")
         win.on_stop()
-        assert said(win, "not Strata", "warn") and win.busy is None and unit_state() == "active"
-        win.server_buttons["basalt"].click()                  # switch: saved at once
-        saved, _notes, _existed = config.load(basalt_env["cfg_dir"] / "config.json")
-        assert saved["server"] == "basalt" and said(win, "now starts, stops and watches Basalt")
+        assert said(win, "not Strata", "warn") and win.busy is None and serverctl.basalt_processes(basalt_env["port"])
+        win.server_buttons["basalt"].click()
         assert pump(lambda: win.btn_stop.isEnabled(), 5)
-        assert "set to" not in win.status_sub.text()
-        win.btn_stop.click()
+        win.btn_stop.click()                                 # Stop ends the Basalt on the port
         assert pump(lambda: win.busy is None and not win.sample.get("health"), 30)
-        assert said(win, "Basalt is stopped") and unit_state() == "inactive"
+        assert said(win, "Basalt is stopped") and not serverctl.basalt_processes(basalt_env["port"])
+    finally:
+        close(win)
+
+
+def test_with_nothing_running_the_last_choice_stays(basalt_env):
+    write_config(basalt_env)
+    win = open_window()
+    try:
+        pump(lambda: False, 2.0)
+        assert win.chosen() == "basalt" and not said(win, "is serving, so the launcher is set to")
     finally:
         close(win)
 

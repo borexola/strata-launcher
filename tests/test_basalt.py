@@ -116,7 +116,13 @@ def test_commands(tmp_path):
     prog = touch(tmp_path / "b" / "bin" / "basalt")
     cfg = {"basalt": {"folder": str(tmp_path / "b"), "config": "/c/daily.json", "key_file": "/c/key", "how": "command", "unit": "", "command": ""}}
     assert basalt.direct_command(cfg, windows=False, platform="linux") == [str(prog), "serve", "--config", "/c/daily.json", "--api-key-file", "/c/key"]
-    assert basalt.problem(cfg, "linux") is None and "Stop ends" in basalt.start_text(cfg)
+    assert basalt.problem(cfg, "linux") is None and "Stop ends" in basalt.start_text(cfg, "linux")
+    win = touch(tmp_path / "w" / "bin" / "basalt.exe")       # the program is named for its system: bin/basalt.exe on Windows
+    wcfg = {"basalt": dict(cfg["basalt"], folder=str(tmp_path / "w"))}
+    assert basalt.direct_command(wcfg, windows=True, platform="win32")[0] == str(win)
+    assert basalt.problem(wcfg, "win32") is None and "Stop ends" in basalt.start_text(wcfg, "win32")
+    assert "program folder" in basalt.problem(cfg, "win32") and "folder and config file first" in basalt.start_text(cfg, "win32")
+    assert "program folder" in basalt.problem(wcfg, "linux") and "folder and config file first" in basalt.start_text(wcfg, "linux")
     cfg["basalt"]["command"] = 'env A=1 "/my basalt/bin/basalt" serve --config x.json'
     assert basalt.direct_command(cfg, windows=False) == ["env", "A=1", "/my basalt/bin/basalt", "serve", "--config", "x.json"]
     cfg["basalt"].update(command="", folder=str(tmp_path / "nothing"))

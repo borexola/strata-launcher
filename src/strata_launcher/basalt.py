@@ -268,7 +268,7 @@ def problem(cfg: dict, platform: str | None = None) -> str | None:
     return "Choose Basalt's config file on the Setup tab first."
 
 
-def start_text(cfg: dict) -> str:
+def start_text(cfg: dict, platform: str | None = None) -> str:
     """The Setup tab's preview of what Start and Stop run."""
     b = cfg.get("basalt") or {}
     if b.get("how") == "systemd":
@@ -276,7 +276,7 @@ def start_text(cfg: dict) -> str:
             return "Enter the name of Basalt's systemd service first."
         return (printable(unit_command(cfg, "start")) + "\n" + printable(unit_command(cfg, "stop")) + "   (Stop)\n"
                 + printable(unit_command(cfg, "restart")) + "   (Restart)")
-    cmd = direct_command(cfg)
+    cmd = direct_command(cfg, platform=platform)
     if not cmd:
         return "Choose Basalt's program folder and config file first."
     return printable(cmd) + "\nStop ends the Basalt that serves on the port."

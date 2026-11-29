@@ -5,7 +5,7 @@ from __future__ import annotations
 import argparse
 import sys
 
-from . import APP_NAME, __version__, basalt, command, config, options, serverctl, strata
+from . import APP_NAME, __version__, basalt, command, config, options, paths, serverctl, strata
 from .proc import Runner, clean_frozen_environment, own_scope
 
 
@@ -43,7 +43,11 @@ def _need_strata(cfg) -> bool:
 
 def _basalt(args, cfg, opts) -> int:
     """--print, --status, --stop and --start while the launcher is set to Basalt."""
-    url, ctl = serverctl.url_for(cfg, opts), serverctl.BasaltControl()
+    ctl = serverctl.BasaltControl()
+    cfg, changes = serverctl.follow_unit(cfg, serverctl.ask_unit(cfg, ctl.runner))     # the service says what it starts
+    if changes:
+        print(basalt.drift_text(cfg["basalt"]["unit"].strip(), changes, paths.short), file=sys.stderr)
+    url = serverctl.url_for(cfg, opts)
     port, held = serverctl.port_of(url), serverctl.holder(url)
     if args.print_command:
         print(basalt.start_text(cfg))

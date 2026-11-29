@@ -3,6 +3,7 @@ the stand-in Basalt (tools/fake_basalt), started by the stand-in systemctl or by
 stand-in Strata."""
 import json
 import os
+import socket
 import subprocess
 import sys
 import time
@@ -227,15 +228,132 @@ def test_with_nothing_running_the_last_choice_stays(basalt_env):
         close(win)
 
 
+def other_config(env, name, alias, port=None):
+    """A second Basalt config beside the first, and its path."""
+    path = env["home"] / name
+    path.write_text(json.dumps({"version": 2, "models": [{"alias": alias, "model": "models/demo.basalt"}],
+                                "server": {"host": "127.0.0.1", "port": port or env["port"]}}), encoding="utf-8")
+    return str(path)
+
+
+def point_service_at(env, config_path):
+    """Rewrites the stand-in service so that it starts Basalt with another config file."""
+    unit_file = env["home"] / "units" / env["unit"]
+    text = unit_file.read_text(encoding="utf-8")
+    assert f"--config {env['config']} " in text
+    unit_file.write_text(text.replace(f"--config {env['config']} ", f"--config {config_path} "), encoding="utf-8")
+
+
+def saved_basalt(env):
+    return config.load(env["cfg_dir"] / "config.json")[0]["basalt"]
+
+
+def test_the_setup_tab_shows_what_the_service_starts_not_an_old_saved_config(basalt_env):
+    """The service was pointed at another config after the launcher saved the first one. The window must not go on
+    showing the first one as if Basalt used it."""
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        old_port = s.getsockname()[1]
+    old = other_config(basalt_env, "old.json", "old-model", old_port)
+    write_config(basalt_env, config=old, key_file="")
+    win = open_window()
+    try:
+        assert "old-model" in win.basalt_note.text() and "has not been read yet" in win.basalt_note.text()      # before systemd answered
+        assert "not confirmed" in win.basalt_note.text() and not win.basalt_config_edit.isReadOnly()
+        assert pump(lambda: win.basalt_config_edit.text() == basalt_env["config"], 10)
+        assert win.basalt_key_edit.text() == basalt_env["key_file"] and not win.dirty                          # following the service is no edit
+        assert saved_basalt(basalt_env)["config"] == basalt_env["config"] and saved_basalt(basalt_env)["key_file"] == basalt_env["key_file"]
+        assert said(win, f"{basalt_env['unit']} starts Basalt with", "warn") and said(win, f"the config file {basalt_env['config']} (the launcher had {old})", "warn")
+        note = win.basalt_note.text()
+        assert f"Read from {basalt_env['unit']}" in note and "demo-basalt-q3" in note and "old-model" not in note and "not confirmed" not in note
+        assert win.url() == basalt_env["url"]                # the port is the one of the config the service uses
+        for key in ("folder", "config", "key_file", "log"):  # what the service names cannot be typed over
+            edit, button = win.unit_boxes[key]
+            assert edit.isReadOnly() and not button.isEnabled() and basalt_env["unit"] in edit.toolTip(), key
+        win.basalt_how.setCurrentIndex(win.basalt_how.findData("command"))       # with a command, the boxes are the person's again
+        assert not win.basalt_config_edit.isReadOnly() and win.btn_basalt_config.isEnabled() and "Read from" not in win.basalt_note.text()
+        assert all(not edit.isReadOnly() and button.isEnabled() for edit, button in win.unit_boxes.values())
+    finally:
+        close(win)
+
+
+def test_a_service_changed_while_the_window_is_open_a_config_that_is_gone_and_a_service_that_cannot_be_read(basalt_env, monkeypatch):
+    from strata_launcher.ui import window
+    monkeypatch.setattr(window, "UNIT_ASK_EVERY", 0.0)        # the test does in a second what a person does in minutes
+    write_config(basalt_env)
+    win = open_window()
+    try:
+        assert pump(lambda: "Read from" in win.basalt_note.text(), 10) and "demo-basalt-q3" in win.basalt_note.text()
+        assert not said(win, "starts Basalt with", "warn") and not said(win, "the launcher had")     # nothing saved was out of date
+        newer = other_config(basalt_env, "newer.json", "newer-model")
+        point_service_at(basalt_env, newer)                  # somebody points the service at another config ...
+        Path(basalt_env["config"]).unlink()                  # ... and deletes the first one
+        win.tabs.setCurrentIndex(window.TABS.index("log"))
+        win.tabs.setCurrentIndex(window.TABS.index("setup")) # the Setup tab is looked at again
+        note = win.basalt_note.text()                        # at once: the file that is gone is not described as serving a model
+        assert f"The config file is not there: {basalt_env['config']}." in note and "serves" not in note and "demo-basalt-q3" not in note
+        assert pump(lambda: win.basalt_config_edit.text() == newer, 10)          # then the service's answer arrives
+        note = win.basalt_note.text()
+        assert "newer-model" in note and "not there" not in note and saved_basalt(basalt_env)["config"] == newer and not win.dirty
+        assert said(win, f"the config file {newer} (the launcher had {basalt_env['config']})", "warn")
+        Path(newer).unlink()                                 # the config the service itself names is gone
+        win.btn_basalt_unit.click()
+        assert pump(lambda: f"{basalt_env['unit']} names it, so Basalt cannot start" in win.basalt_note.text(), 10)
+        assert f"The config file is not there: {newer}." in win.basalt_note.text() and said(win, "was read again")
+
+        win.basalt_unit_edit.setText("no-such.service")      # a service systemd does not know
+        win.basalt_unit_edit.editingFinished.emit()
+        assert "no-such.service has not been read yet" in win.basalt_note.text() and not win.basalt_config_edit.isReadOnly()
+        assert pump(lambda: "no-such.service could not be read" in win.basalt_note.text(), 10)
+        assert "are the saved ones and are not confirmed" in win.basalt_note.text()
+        assert win.basalt_config_edit.text() == newer and not win.basalt_config_edit.isReadOnly() and win.btn_basalt_config.isEnabled()
+        assert saved_basalt(basalt_env)["unit"] == basalt_env["unit"]            # nothing was saved for a service that could not be read
+
+        win.basalt_how.setCurrentIndex(win.basalt_how.findData("command"))       # with a command: the same plain words
+        nowhere = str(basalt_env["home"] / "nowhere.json")
+        win.basalt_config_edit.setText(nowhere)
+        note = win.basalt_note.text()
+        assert f"The config file is not there: {nowhere}. It was moved or deleted." in note and "serves" not in note
+    finally:
+        close(win)
+
+
+def test_start_follows_a_service_that_was_pointed_at_another_port(basalt_env):
+    """The service is changed while the window is open and Start is pressed without a look at the Setup tab: Start waits
+    for Basalt where the service's config says, not where the saved one said."""
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        port = s.getsockname()[1]
+    write_config(basalt_env)
+    win = open_window()
+    try:
+        assert pump(lambda: "Read from" in win.basalt_note.text(), 10) and win.url() == basalt_env["url"]
+        moved = other_config(basalt_env, "moved.json", "moved-model", port)
+        point_service_at(basalt_env, moved)
+        win.btn_start.click()
+        assert pump(lambda: ready(win), 30), [t for _k, t in win.records][-10:]
+        assert win.url() == f"http://127.0.0.1:{port}" and said(win, f"Basalt is ready at http://127.0.0.1:{port}")
+        assert win.basalt_config_edit.text() == moved and saved_basalt(basalt_env)["config"] == moved and not win.dirty
+        assert said(win, f"the config file {moved} (the launcher had {basalt_env['config']})", "warn")
+        assert "Basalt: moved-model" in win.status_sub.text()
+        win.btn_stop.click()
+        assert pump(lambda: win.busy is None and not win.sample.get("health"), 30) and unit_state() == "inactive"
+    finally:
+        close(win)
+        from conftest import stop_basalt_stand_ins
+        stop_basalt_stand_ins(port)
+
+
 def test_fill_in_from_the_service_and_copy_the_key(basalt_env):
     write_config(basalt_env, config="", key_file="", log="")
     win = open_window()
     try:
         assert "Choose Basalt's config file" in win.basalt_note.text()
-        win.btn_basalt_unit.click()
-        assert pump(lambda: win.basalt_config_edit.text() == basalt_env["config"], 10)
+        assert pump(lambda: win.basalt_config_edit.text() == basalt_env["config"], 10)       # read from the service without a button
         assert win.basalt_key_edit.text() == basalt_env["key_file"] and win.basalt_log_edit.text() == basalt_env["log"]
-        assert win.basalt_folder_edit.text() == basalt_env["folder"] and win.dirty
+        assert win.basalt_folder_edit.text() == basalt_env["folder"] and not win.dirty
+        assert saved_basalt(basalt_env)["config"] == basalt_env["config"] and said(win, f"{basalt_env['unit']} starts Basalt with the program folder")
+        assert not said(win, "starts Basalt with", "warn")   # empty boxes filled in: nothing was out of date
         assert f"on port {basalt_env['port']}" in win.basalt_note.text()
         win.basalt_unit_edit.setText("no-such.service")
         win.btn_basalt_unit.click()

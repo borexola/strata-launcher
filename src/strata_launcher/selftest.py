@@ -148,7 +148,7 @@ def run(seconds: float = 6.0) -> int:
                 if on_basalt:
                     if cfg["basalt"]["how"] == "systemd":
                         win.btn_basalt_unit.click()
-                    out("opened every tab, pressed Copy API key (if shown), Check for Strata updates and Fill in from the service (systemd only)")
+                    out("opened every tab, pressed Copy API key (if shown), Check for Strata updates and Read the service again (systemd only)")
                 else:
                     win.btn_plan.click()
                     out("opened every tab, pressed Copy API key (if shown), Check what a start would do and Check for Strata updates")

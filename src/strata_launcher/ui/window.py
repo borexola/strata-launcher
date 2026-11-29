@@ -12,7 +12,7 @@ import threading
 import time
 from pathlib import Path
 
-from PySide6.QtCore import QObject, Qt, QTimer, QUrl, Signal
+from PySide6.QtCore import QEvent, QObject, Qt, QTimer, QUrl, Signal
 from PySide6.QtGui import QColor, QDesktopServices, QGuiApplication, QIcon, QTextCharFormat, QTextCursor
 from PySide6.QtWidgets import (
     QApplication,
@@ -44,6 +44,7 @@ from . import theme
 from .widgets import Card, Dot, Meter, NoWheel, Row, SegmentBar, SpeedChart, Switch, Tile, label
 
 TABS = ("settings", "performance", "log", "setup", "app")
+UNIT_ASK_EVERY = 5.0             # seconds before Basalt's systemd service is asked again without a button press
 LOG_KINDS = ("launcher", "answer", "live", "key", "warn", "error", "start", "detail")
 
 
@@ -59,7 +60,7 @@ class Bridge(QObject):
     key = Signal(str)                # the API key, for the clipboard
     fetched = Signal(str, str)       # (path of a downloaded update, error text)
     strata_update = Signal(object, bool)    # (what Strata's updater found or None, asked by hand)
-    unit = Signal(str, int, str)     # (systemd unit, exit code, what `systemctl --user cat` printed)
+    unit = Signal(str, int, str, bool)      # (systemd unit, exit code, what `systemctl --user cat` printed, asked by hand)
     running = Signal(str, dict)      # (the server found on its port when the window opened, what Basalt tells about itself)
 
 
@@ -93,6 +94,8 @@ class MainWindow(QMainWindow):
         self.runner = runner or Runner(self.file_log)
         self.basalt_ctl = serverctl.BasaltControl(self.runner)
         self.last_seen = ""                                  # the server last seen ready on the port: "strata" or "basalt"
+        self.unit_seen: dict = {}                            # what Basalt's systemd service last told: {"unit", "read", "keys"}
+        self.unit_asked = ("", 0.0)                          # (the service asked about last, when)
         self.bridge = Bridge()
         self.busy: str | None = None
         self.dirty = False
@@ -146,6 +149,7 @@ class MainWindow(QMainWindow):
         self.push_target()
         self.sampler.start()
         self.follow_running()
+        self.ask_unit()
         if cfg.get("strata_command"):
             self.load_info()
         if updates.due(cfg):
@@ -605,10 +609,13 @@ class MainWindow(QMainWindow):
         self.basalt_how.installEventFilter(self.no_wheel)
         self.basalt_unit_edit = QLineEdit(b["unit"])
         self.basalt_unit_edit.setPlaceholderText("for example basalt.service")
-        self.btn_basalt_unit = QPushButton("Fill in from the service")
-        self.btn_basalt_unit.setToolTip("Reads the service's own file (systemctl --user cat) and fills in the folder, config, key file and log")
+        self.btn_basalt_unit = QPushButton("Read the service again")
+        self.btn_basalt_unit.setToolTip("Reads the service's own file (systemctl --user cat). The folder, config, key file and log it names "
+                                        "are shown below. The launcher also reads it by itself: when it opens, when this tab is shown and at Start.")
         self.basalt_command_edit = QLineEdit(b["command"])
-        self.basalt_note = label("", "help", wrap=True)
+        self.basalt_note = label("", "help", wrap=True, rich=True)
+        self.unit_boxes = {"folder": (self.basalt_folder_edit, self.btn_basalt_folder), "config": (self.basalt_config_edit, self.btn_basalt_config),
+                           "key_file": (self.basalt_key_edit, self.btn_basalt_key), "log": (self.basalt_log_edit, self.btn_basalt_log)}
 
         self.basalt_box = QWidget()
         lay = QVBoxLayout(self.basalt_box)
@@ -616,7 +623,8 @@ class MainWindow(QMainWindow):
         lay.setSpacing(4)
         lay.addWidget(Row("How Basalt is started", "A systemd service starts and stops through systemd. A command: the launcher runs it, "
                           "and Stop ends the Basalt program that serves on the port.", self.basalt_how, 300))
-        self.unit_row = Row("Service name", "The systemd user service that runs Basalt. Start, Stop and Restart run systemctl --user with it.",
+        self.unit_row = Row("Service name", "The systemd user service that runs Basalt. Start, Stop and Restart run systemctl --user with it. "
+                            "The service decides the folder and files below; to change them, change the service.",
                             with_button(self.basalt_unit_edit, self.btn_basalt_unit), 420)
         lay.addWidget(self.unit_row)
         lay.addWidget(Row("Program folder", "Basalt's folder, the one with bin/basalt in it.", with_button(self.basalt_folder_edit, self.btn_basalt_folder), 420))
@@ -726,6 +734,7 @@ class MainWindow(QMainWindow):
         self.chk_live.toggled.connect(self.log_redraw)
         self.chk_follow.toggled.connect(lambda *_: self.log_scroll())
         self.tabs.currentChanged.connect(lambda *_: QTimer.singleShot(0, self.log_scroll))
+        self.tabs.currentChanged.connect(self.on_tab)
         # setup
         self.btn_choose.clicked.connect(self.on_choose)
         self.btn_find.clicked.connect(self.on_find)
@@ -754,7 +763,8 @@ class MainWindow(QMainWindow):
         self.btn_basalt_config.clicked.connect(lambda: self.pick_file(self.basalt_config_edit, "Choose Basalt's config file", "Basalt config (*.json);;All files (*)"))
         self.btn_basalt_key.clicked.connect(lambda: self.pick_file(self.basalt_key_edit, "Choose Basalt's API-key file", "All files (*)"))
         self.btn_basalt_log.clicked.connect(lambda: self.pick_file(self.basalt_log_edit, "Choose Basalt's log file", "Log files (*.log);;All files (*)", save=True))
-        self.btn_basalt_unit.clicked.connect(self.on_fill_from_unit)
+        self.btn_basalt_unit.clicked.connect(lambda: self.ask_unit(by_hand=True))
+        self.basalt_unit_edit.editingFinished.connect(self.ask_unit)
         # app
         self.sw_login.toggled.connect(self.on_login_switch)
         self.sw_minimized.toggled.connect(lambda v: self.set_pref("start_minimized", v))
@@ -860,6 +870,7 @@ class MainWindow(QMainWindow):
         self.cfg["theme"] = self.theme_combo.currentData()
         self.save_cfg()
         self.apply_colours()
+        self.refresh_preview()                               # the warning colour in the Basalt check line
         if self.sample:
             self.refresh_live(self.sample)
 
@@ -936,6 +947,7 @@ class MainWindow(QMainWindow):
         self.say(why or f"The launcher now starts, stops and watches {basalt.name(server)}.")
         self.show_status()
         self.refresh_preview()
+        self.ask_unit()
 
     # ----- when the window opens: the server that runs, else the one chosen last -----
     def follow_running(self):
@@ -968,6 +980,7 @@ class MainWindow(QMainWindow):
             self.push_target()
             self.refresh_preview()
             self.say(note.strip())
+            self.ask_unit()
 
     def fill_basalt(self, about: dict) -> list[str]:
         """Puts what the running Basalt told into the Basalt fields that are empty. Returns what was filled in."""
@@ -993,6 +1006,8 @@ class MainWindow(QMainWindow):
     def on_basalt_how(self, *_):
         self.refresh_server_mode()
         self.changed()
+        if not self.loading:
+            self.ask_unit()
 
     def refresh_server_mode(self):
         """Shows what belongs to the chosen server and hides what is Strata's alone while Basalt is chosen."""
@@ -1013,53 +1028,130 @@ class MainWindow(QMainWindow):
             card.setEnabled(not on)
 
     def refresh_basalt_note(self, cfg: dict):
-        """One line under the Basalt fields: what the launcher found in them."""
-        b, bits = cfg["basalt"], []
+        """One line under the Basalt fields: what the launcher found in them. What is wrong or not confirmed stands out."""
+        b, bits = cfg["basalt"], []                          # bits: (a sentence, whether it is a warning)
+        by_service = b["how"] == "systemd" and bool(b["unit"])
+        named = self.unit_named(b) if by_service else ()
+        if by_service:
+            seen = self.unit_seen if self.unit_seen.get("unit") == b["unit"] else {}
+            if named:
+                words = [basalt.UNIT_FIELDS[k] for k in named]
+                bits.append((f"Read from {b['unit']}: it starts Basalt with " + (", ".join(words[:-1]) + " and " + words[-1] if len(words) > 1 else words[0])
+                             + " shown above.", False))
+            else:
+                why = "has not been read yet" if not seen else "could not be read" if not seen["read"] else "does not say what it starts Basalt with"
+                bits.append((f"{b['unit']} {why}, so the folder and files above are the saved ones and are not confirmed.", True))
         program = basalt.find_program(b["folder"])
         if b["folder"] or b["how"] == "command":
-            bits.append(f"Found {paths.short(program)}." if program else
-                        ("There is no bin/basalt in that folder." if b["folder"] else "Choose Basalt's program folder."))
+            bits.append((f"Found {paths.short(program)}.", False) if program else
+                        (("There is no bin/basalt in that folder.", True) if b["folder"] else ("Choose Basalt's program folder.", False)))
         if b["config"]:
             conf = basalt.read_config(b["config"])
             if conf["ok"]:
-                bits.append(f"The config serves {', '.join(conf['models']) or 'a model'}" + (f" on port {conf['port']}." if conf["port"] else
-                            f". It names no port, so the port on the Settings tab ({self.cfg['values'].get('port', 8080)}) is used."))
+                bits.append((f"The config serves {', '.join(conf['models']) or 'a model'}" + (f" on port {conf['port']}." if conf["port"] else
+                             f". It names no port, so the port on the Settings tab ({self.cfg['values'].get('port', 8080)}) is used."), False))
+                if by_service and named and "config" not in named:
+                    bits.append((f"{b['unit']} does not name a config file, so this one is not confirmed.", True))
+            elif conf["missing"]:
+                bits.append((f"The config file is not there: {paths.short(b['config'])}. " +
+                             (f"{b['unit']} names it, so Basalt cannot start until that file is back or the service names another."
+                              if "config" in named else "It was moved or deleted. Choose the file Basalt starts with."), True))
             else:
-                bits.append(conf["problem"])
+                bits.append((conf["problem"], True))
         else:
-            bits.append("Choose Basalt's config file: the launcher reads Basalt's port from it.")
+            bits.append(("Choose Basalt's config file: the launcher reads Basalt's port from it.", False))
         if b["key_file"]:
-            bits.append("The API-key file is there." if Path(b["key_file"]).expanduser().is_file() else "The API-key file is not there.")
-        self.basalt_note.setText(" ".join(bits))
+            bits.append(("The API-key file is there.", False) if Path(b["key_file"]).expanduser().is_file() else ("The API-key file is not there.", True))
+        warn = self.colours["warn"]
+        self.basalt_note.setText(" ".join(f'<span style="color:{warn}">{html.escape(text, quote=False)}</span>' if bad else html.escape(text, quote=False)
+                                          for text, bad in bits))
         built = basalt.direct_command(dict(cfg, basalt=dict(b, command="")))
         self.basalt_command_edit.setPlaceholderText(command.printable(built) if built else "for example /path/to/basalt/bin/basalt serve --config basalt.json")
 
-    def on_fill_from_unit(self):
-        """Reads the systemd service's own file and fills in the Basalt fields it names. One short program, never two."""
-        unit = self.basalt_unit_edit.text().strip()
-        if not unit:
+    def unit_named(self, b: dict) -> tuple:
+        """The Basalt fields that the service in the boxes was last seen to name itself; () while that is not known."""
+        seen = self.unit_seen
+        return seen.get("keys", ()) if b["how"] == "systemd" and b["unit"] and seen.get("unit") == b["unit"] else ()
+
+    def lock_unit_boxes(self, b: dict):
+        """What the service names cannot be typed over: the service decides it, and a different path here would only
+        mislead. Everything is free again with another service name, or when a command starts Basalt."""
+        named = self.unit_named(b)
+        for key, (edit, button) in self.unit_boxes.items():
+            locked = key in named
+            if edit.isReadOnly() != locked:
+                edit.setReadOnly(locked)
+                button.setEnabled(not locked)
+                edit.setToolTip(f"Read from {b['unit']}. To change it, change the service." if locked else "")
+
+    def on_tab(self, index: int):
+        if index == TABS.index("setup") and not self.loading:
+            self.refresh_preview()                           # the files may have changed since this tab was last looked at
+            self.ask_unit()
+
+    def changeEvent(self, event):
+        """Back at the launcher from another program (a terminal, an editor): the Setup tab looks at the files again."""
+        super().changeEvent(event)
+        if event.type() == QEvent.ActivationChange and self.isActiveWindow() and hasattr(self, "sampler"):
+            self.on_tab(self.tabs.currentIndex())
+
+    def ask_unit(self, by_hand: bool = False):
+        """While Basalt is started by a systemd service, that service's own file says which folder, config, key file and
+        log Basalt gets, so the launcher asks systemd for it (systemctl --user cat): one short program in a thread,
+        never two at once, and not again within a few seconds unless a button asked."""
+        cfg = self.collect()
+        unit = cfg["basalt"]["unit"]
+        if by_hand and not unit:
             self.say("Enter the name of the service first, for example basalt.service.", "warn")
             return
-        cmd = basalt.unit_command({"basalt": {"unit": unit}}, "cat")
+        if cfg["server"] != "basalt" or cfg["basalt"]["how"] != "systemd" or not unit:
+            return
+        now = time.time()
+        if not by_hand and self.unit_asked[0] == unit and now - self.unit_asked[1] < UNIT_ASK_EVERY:
+            return
+        self.unit_asked = (unit, now)
 
         def work():
-            try:
-                code, out = self.runner.capture(cmd, timeout=15, job="unit-cat")
-            except Busy:
-                return
-            self.bridge.unit.emit(unit, code, out)
+            answer = serverctl.ask_unit(cfg, self.runner)
+            if answer is not None:
+                self.bridge.unit.emit(unit, answer[0], answer[1], by_hand)
         threading.Thread(target=work, daemon=True, name="unit-cat").start()
 
-    def on_unit(self, unit: str, code: int, out: str):
+    def on_unit(self, unit: str, code: int, out: str, by_hand: bool):
+        """The service's file has been read. What it names goes into the boxes; where the saved settings said something
+        else they were out of date, so they are corrected and saved, and the Log tab says what changed."""
+        shown = self.collect()["basalt"]
+        if shown["unit"] != unit or shown["how"] != "systemd":
+            return                                           # an answer about a service the boxes no longer name
         found = basalt.fields_from_unit(out) if code == 0 else {}
+        self.unit_seen = {"unit": unit, "read": code == 0, "keys": tuple(k for k in basalt.UNIT_FIELDS if found.get(k))}
         if not found:
-            self.say(f"systemd has no user service {unit} that starts Basalt. Check the name with: systemctl --user list-units 'basalt*'", "warn")
+            if by_hand:
+                self.say(f"systemd has no user service {unit} that starts Basalt. Check the name with: systemctl --user list-units 'basalt*'", "warn")
+            self.refresh_preview()
             return
-        edits = {"folder": self.basalt_folder_edit, "config": self.basalt_config_edit, "key_file": self.basalt_key_edit, "log": self.basalt_log_edit}
-        for key, value in found.items():
-            edits[key].setText(value)
-        said = {"folder": "the program folder", "config": "the config file", "key_file": "the API-key file", "log": "the log file"}
-        self.say(f"Filled in from {unit}: " + ", ".join(said[k] for k in found) + ". Press Save to keep them.")
+        saved = self.cfg["basalt"]
+        ours = saved.get("how") == "systemd" and saved.get("unit", "").strip() == unit      # the saved setup is this service
+        _b, in_boxes = basalt.follow_unit(shown, found)
+        was_loading, self.loading = self.loading, self.loading or ours                    # following the service is no edit
+        try:
+            for key, (_was, now) in in_boxes.items():
+                self.unit_boxes[key][0].setText(now)
+        finally:
+            self.loading = was_loading
+        if ours:
+            followed, changes = basalt.follow_unit(saved, found)
+            if changes:
+                self.cfg["basalt"] = followed
+                self.save_cfg()
+                self.push_target()
+                self.show_status()
+                self.say(basalt.drift_text(unit, changes, paths.short), "warn" if any(was for was, _now in changes.values()) else "launcher")
+            elif by_hand:
+                self.say(f"{unit} was read again. The Setup tab shows what it starts Basalt with.")
+        elif in_boxes or by_hand:
+            self.say(f"Read from {unit}: " + ", ".join(basalt.UNIT_FIELDS[k] for k in found) + ". Press Save to keep this service.")
+        self.refresh_preview()
 
     def pick_into(self, edit: QLineEdit, folder: bool):
         start = edit.text() or str(Path.home())
@@ -1185,6 +1277,7 @@ class MainWindow(QMainWindow):
 
     def refresh_preview(self):
         cfg = self.collect()
+        self.lock_unit_boxes(cfg["basalt"])
         self.refresh_basalt_note(cfg)
         if cfg["server"] == "basalt":
             self.preview.setText(basalt.start_text(cfg))
@@ -1460,6 +1553,7 @@ class MainWindow(QMainWindow):
         if message:
             self.say(message, "launcher" if ok else "error")
         self.show_status()
+        self.refresh_preview()                               # a start or stop may have changed what the Setup tab's check line says
         if name.startswith("Updating"):
             self.load_info()                                 # the version line on the Setup tab
         if not self.isActiveWindow():
@@ -1541,6 +1635,14 @@ class MainWindow(QMainWindow):
                  (f" through systemd ({cfg['basalt']['unit']})." if cfg["basalt"]["how"] == "systemd" else "."))
 
         def work():
+            nonlocal cfg, url, port
+            answer = serverctl.ask_unit(cfg, self.runner)    # the service says which config (and so which port) Basalt gets
+            if answer is not None:
+                self.bridge.unit.emit(cfg["basalt"]["unit"].strip(), answer[0], answer[1], False)
+                cfg, changes = serverctl.follow_unit(cfg, answer)
+                if changes:
+                    url = serverctl.url_for(cfg, self.opts)
+                    port = serverctl.port_of(url)
             held = serverctl.holder(url)                     # asked again now: the port may have changed hands
             why = basalt.start_refusal("basalt", held, port)
             if why:
@@ -1673,6 +1775,8 @@ class MainWindow(QMainWindow):
             self.say(f"{self.server_name(held)} still answers at {url}, but its model is no longer loaded: its engine ended. "
                      f"{self.server_name(held)}'s messages on the Log tab may say why.", "error")
         if state["kind"] in ("idle", "busy") and not self.busy and s.get("at", 0) > self.stopped_at:
+            if not self.was_ready and held == "basalt":
+                self.ask_unit()                              # a Basalt that just came up may have been started with other files
             self.was_ready = True
             self.last_seen = held
         self.running = now_running

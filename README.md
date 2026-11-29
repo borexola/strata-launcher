@@ -75,9 +75,12 @@ The launcher can look after a Basalt server instead. Strata stays the default; n
 
 1. On the **Setup** tab, under **Server**, choose **Basalt**. The choice is saved at once.
 2. Choose how Basalt is started:
-   - **As a systemd user service** (Linux): type its name, for example `basalt.service`, and press
-     **Fill in from the service**. That reads the service's own file and fills in Basalt's folder, config file,
-     API-key file and log.
+   - **As a systemd user service** (Linux): type its name, for example `basalt.service`. The launcher reads the
+     service's own file and shows the folder, config file, API-key file and log it starts Basalt with. The service
+     decides these, so they cannot be typed over here: to change them, change the service. The launcher reads the
+     service again when it opens, when the Setup tab is shown and at Start, so a service that was pointed at
+     another config file is followed, and the Log tab says what changed. If the service cannot be read, the saved
+     paths stay and the Setup tab says they are not confirmed.
    - **With a command the launcher runs**: choose Basalt's program folder (the one with `bin/basalt`), its config
      file and its API-key file. The launcher runs `bin/basalt serve --config … --api-key-file …`, or the command
      line you type yourself.

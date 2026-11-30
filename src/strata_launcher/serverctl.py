@@ -144,6 +144,26 @@ def describe_basalt(port: int | None) -> dict:
     return out
 
 
+def ask_unit(cfg: dict, runner: Runner) -> tuple[int, str] | None:
+    """Asks systemd for the file of Basalt's service (systemctl --user cat): (exit code, the file). One short program
+    that changes nothing. None: Basalt is not started by a service here, or the same question is still being asked."""
+    b = cfg.get("basalt") or {}
+    if b.get("how") != "systemd" or not b.get("unit", "").strip() or not sys.platform.startswith("linux"):
+        return None
+    try:
+        return runner.capture(basalt.unit_command(cfg, "cat"), timeout=15, job="unit-cat")
+    except Busy:
+        return None
+
+
+def follow_unit(cfg: dict, answer: tuple[int, str] | None) -> tuple[dict, dict]:
+    """The settings with the folder and files that Basalt's service names (see basalt.follow_unit), and what differed
+    from the saved ones. An answer that could not be read changes nothing."""
+    found = basalt.fields_from_unit(answer[1]) if answer and answer[0] == 0 else {}
+    b, changes = basalt.follow_unit(cfg.get("basalt") or {}, found)
+    return (dict(cfg, basalt=b) if changes else cfg), changes
+
+
 def end_processes(procs: list, wait: float = 60.0) -> None:
     """Asks each program to end (as systemd would: a polite signal first), and ends what is left after `wait` seconds,
     the programs they started included."""

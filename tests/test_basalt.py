@@ -80,6 +80,7 @@ def test_find_program(tmp_path):
 def test_read_config(tmp_path):
     p = tmp_path / "daily.json"
     assert "not there" in basalt.read_config(p)["problem"] and "No config" in basalt.read_config("")["problem"]
+    assert basalt.read_config(p)["missing"] and not basalt.read_config("")["missing"]
     p.write_text(json.dumps({"models": [{"alias": "demo-q3", "model": "models/demo.basalt"}], "server": {"host": "0.0.0.0", "port": 8080}}), encoding="utf-8")
     c = basalt.read_config(p)
     assert c["ok"] and c["port"] == 8080 and c["models"] == ["demo-q3"] and c["model_files"] == [str(tmp_path / "models" / "demo.basalt")]
@@ -90,6 +91,10 @@ def test_read_config(tmp_path):
     p.write_text("{not json", encoding="utf-8")
     os.utime(p, (time.time() + 10, time.time() + 10))
     assert not basalt.read_config(p)["ok"] and "could not be read" in basalt.read_config(p)["problem"]
+    assert not basalt.read_config(p)["missing"]
+    p.unlink()                                               # a deleted file is not answered from what was read before
+    gone = basalt.read_config(p)
+    assert gone["missing"] and not gone["ok"] and gone["models"] == [] and gone["port"] is None
     cfg = {"basalt": {"config": str(p), "log": ""}}
     assert basalt.default_log(cfg) == str(tmp_path / "basalt.log")
     assert basalt.default_log({"basalt": {"config": str(p), "log": "/x/b.log"}}) == "/x/b.log"
@@ -110,6 +115,31 @@ def test_fields_from_a_systemd_unit():
     relative = "[Service]\nWorkingDirectory=/srv/b\nExecStart=-bin/basalt serve --config=conf.json\nStandardOutput=journal\n"
     assert basalt.fields_from_unit(relative) == {"folder": "/srv/b", "config": "/srv/b/conf.json"}
     assert basalt.fields_from_unit("") == {} and basalt.fields_from_unit("[Service]\nExecStart=/usr/bin/other --x\n") == {}
+    # systemd's own placeholders: the home folder is filled in; what only systemd knows is left out, never guessed
+    by_home = "[Service]\nWorkingDirectory=%h/b\nExecStart=%h/b/bin/basalt serve --config ${CONF} --api-key-file key --x 100%%\nStandardOutput=append:%t/b.log\n"
+    assert basalt.fields_from_unit(by_home, home="/home/demo") == {"folder": "/home/demo/b", "key_file": "/home/demo/b/key"}
+    assert basalt.fields_from_unit("[Service]\nWorkingDirectory=%S/b\nExecStart=/opt/b/bin/basalt serve --config c.json\n") == {"folder": "/opt/b"}
+
+
+def test_the_service_decides_the_folder_and_files():
+    """The saved settings name config A, the service starts Basalt with config B: B is right, and the change is told."""
+    saved = {"folder": "/opt/b", "config": "/opt/b/a.json", "key_file": "", "log": "/opt/b/basalt.log", "how": "systemd", "unit": "basalt.service", "command": ""}
+    found = {"folder": "/opt/b/", "config": "/opt/b/b.json", "key_file": "/opt/b/api-key"}
+    now, changes = basalt.follow_unit(saved, found)
+    assert now == dict(saved, config="/opt/b/b.json", key_file="/opt/b/api-key")             # the same folder written another way is no change
+    assert changes == {"config": ("/opt/b/a.json", "/opt/b/b.json"), "key_file": ("", "/opt/b/api-key")} and saved["config"] == "/opt/b/a.json"
+    text = basalt.drift_text("basalt.service", changes)
+    assert text == ("basalt.service starts Basalt with the config file /opt/b/b.json (the launcher had /opt/b/a.json), "
+                    "the API-key file /opt/b/api-key. The launcher now uses the same.")
+    assert basalt.follow_unit(now, found) == (now, {}) and basalt.follow_unit(saved, {}) == (saved, {})     # nothing read: nothing changes
+    assert basalt.same_path("~/x/../y.json", "~/y.json") and not basalt.same_path("", "/y.json") and basalt.same_path("", None)
+    from strata_launcher import serverctl
+    cfg = {"server": "basalt", "basalt": saved}
+    unit = "[Service]\nExecStart=/opt/b/bin/basalt serve --config /opt/b/b.json\n"
+    if os.name != "nt":                                      # a unit's paths are Linux ones
+        assert serverctl.follow_unit(cfg, (0, unit)) == (dict(cfg, basalt=dict(saved, config="/opt/b/b.json")), {"config": ("/opt/b/a.json", "/opt/b/b.json")})
+    assert serverctl.follow_unit(cfg, (1, "No files found")) == (cfg, {}) and serverctl.follow_unit(cfg, None) == (cfg, {})
+    assert serverctl.ask_unit({"basalt": dict(saved, how="command")}, None) is None and serverctl.ask_unit({"basalt": dict(saved, unit=" ")}, None) is None
 
 
 def test_commands(tmp_path):

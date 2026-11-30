@@ -99,11 +99,12 @@ _configs: dict[str, tuple[float, dict]] = {}
 
 
 def read_config(path) -> dict:
-    """What the launcher needs from Basalt's config file: {"ok", "problem", "port", "host", "models", "model_files"}.
+    """What the launcher needs from Basalt's config file: {"ok", "problem", "missing", "port", "host", "models",
+    "model_files"}. "missing": the file is not there (it was moved or deleted, or the path is wrong).
 
     The answer is kept until the file changes, so the window may ask every second.
     """
-    out = {"ok": False, "problem": "", "port": None, "host": "", "models": [], "model_files": []}
+    out = {"ok": False, "problem": "", "missing": False, "port": None, "host": "", "models": [], "model_files": []}
     if not path:
         out["problem"] = "No config file is chosen."
         return out
@@ -111,7 +112,7 @@ def read_config(path) -> dict:
     try:
         stamp = p.stat().st_mtime
     except OSError:
-        out["problem"] = "The config file is not there."
+        out["problem"], out["missing"] = "The config file is not there.", True
         return out
     kept = _configs.get(str(p))
     if kept and kept[0] == stamp:
@@ -207,27 +208,72 @@ def flag(words: list[str], name_: str) -> str | None:
     return None
 
 
-def fields_from_unit(text: str) -> dict:
-    """The Setup tab's Basalt fields that a systemd unit tells: {"folder", "config", "key_file", "log"}; only those found."""
+def plain(value: str, home: str | None = None) -> str | None:
+    """A path as a systemd unit writes it, as a plain path: %h is the home folder and %% a percent sign. None when it
+    holds something only systemd can fill in (another % placeholder, or a $VARIABLE)."""
+    text = value.replace("%%", "\0").replace("%h", home or str(Path.home()))
+    return None if "%" in text or "$" in text else text.replace("\0", "%")
+
+
+def fields_from_unit(text: str, home: str | None = None) -> dict:
+    """The Setup tab's Basalt fields that a systemd unit tells: {"folder", "config", "key_file", "log"}; only those found.
+    A path the launcher cannot work out for certain is left out, never guessed."""
     unit = parse_unit(text)
     words, out = unit["exec"], {}
     if not words:
         return out
-    cwd = Path(unit["cwd"]).expanduser() if unit["cwd"] and unit["cwd"] != "~" else None
+    cwd_text = plain(unit["cwd"], home) if unit["cwd"] and unit["cwd"] != "~" else None
+    cwd = Path(cwd_text).expanduser() if cwd_text else None
+    cwd_unknown = bool(unit["cwd"]) and unit["cwd"] != "~" and cwd_text is None
 
-    def absolute(value: str) -> str:
+    def absolute(value: str) -> str | None:
+        value = plain(value, home)
+        if value is None:
+            return None
         p = Path(value).expanduser()
-        return str(p if p.is_absolute() or cwd is None else cwd / p)
-    program = Path(absolute(words[0]))
-    if program.name.lower().split(".")[0] == "basalt":
+        if p.is_absolute() or cwd is None:
+            return None if cwd_unknown and not p.is_absolute() else str(p)
+        return str(cwd / p)
+    program = absolute(words[0])
+    if program and Path(program).name.lower().split(".")[0] == "basalt":
+        program = Path(program)
         out["folder"] = str(program.parent.parent if program.parent.name == "bin" else program.parent)
-    for key, name_ in (("config", "--config"), ("key_file", "--api-key-file")):
-        value = flag(words, name_)
+    for key, name_ in (("config", "--config"), ("key_file", "--api-key-file"), ("log", "")):
+        value = flag(words, name_) if name_ else unit["log"]
+        value = absolute(value) if value else None
         if value:
-            out[key] = absolute(value)
-    if unit["log"]:
-        out["log"] = absolute(unit["log"])
+            out[key] = value
     return out
+
+
+# What a unit can tell, in the words the window uses.
+UNIT_FIELDS = {"folder": "the program folder", "config": "the config file", "key_file": "the API-key file", "log": "the log file"}
+
+
+def same_path(a, b) -> bool:
+    def norm(v):
+        v = str(v or "").strip()
+        return os.path.normpath(os.path.expanduser(v)) if v else ""
+    return norm(a) == norm(b)
+
+
+def follow_unit(b: dict, found: dict) -> tuple[dict, dict]:
+    """The Basalt choices with the folder and files that its systemd unit names put in place of the saved ones: the
+    service is what starts Basalt, so its file is right and a saved path that differs is out of date.
+    Returns (the choices, {field: (the saved path, the service's path)} for each field that differed)."""
+    out, changes = dict(b), {}
+    for key in UNIT_FIELDS:
+        if found.get(key) and not same_path(b.get(key), found[key]):
+            changes[key] = (str(b.get(key) or ""), found[key])
+            out[key] = found[key]
+    return out, changes
+
+
+def drift_text(unit: str, changes: dict, short=str) -> str:
+    """One plain sentence about what the service starts Basalt with, where the launcher had something else."""
+    parts = [f"{UNIT_FIELDS[key]} {short(now)}" + (f" (the launcher had {short(was)})" if was else "")
+             for key, (was, now) in changes.items()]
+    return f"{unit} starts Basalt with " + ", ".join(parts) + ". The launcher now uses the same."
 
 
 def unit_command(cfg: dict, verb: str) -> list[str]:

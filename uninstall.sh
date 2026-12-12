@@ -4,7 +4,7 @@
 #   ./uninstall.sh              remove the program, the menu entry and the start-at-sign-in entry
 #   ./uninstall.sh --settings   also remove your settings and the launcher's log
 #
-# Strata itself, its models and a running Strata server are not touched.
+# Strata and Basalt themselves, their models and a server that runs are not touched.
 set -eu
 DATA="${XDG_DATA_HOME:-$HOME/.local/share}"
 CONFIG="${XDG_CONFIG_HOME:-$HOME/.config}"

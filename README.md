@@ -2,12 +2,13 @@
 
 [![CI](https://github.com/borexola/strata-launcher/actions/workflows/ci.yml/badge.svg)](https://github.com/borexola/strata-launcher/actions/workflows/ci.yml)
 
-A small desktop window for [Strata](https://github.com/Niko1221/Strata), the local AI server. Point it at your
-Strata folder. It helps you choose a model and its settings, starts and stops the server, and shows what the server
-is doing. For Windows and Linux.
+A small desktop window for two local AI servers: [Strata](https://github.com/Niko1221/Strata) and
+[Basalt](https://github.com/jesdga95/basalt). It looks after the one you use: it helps you choose a model and its
+settings, starts and stops the server, and shows what the server is doing. For Windows and Linux.
 
-**Unofficial.** It is not made or endorsed by the Strata project, and it does not contain Strata. It runs the
-`strata` command of the Strata you installed yourself.
+**Unofficial.** It is not made or endorsed by the Strata project or the Basalt project, and it contains neither
+server. It runs the Strata or the Basalt you installed yourself. It looks after one server at a time: Strata until
+you choose Basalt on the Setup tab.
 
 ![Settings](docs/screenshots/settings.png)
 
@@ -15,25 +16,38 @@ is doing. For Windows and Linux.
 
 ![Log](docs/screenshots/log.png)
 
-The pictures use a stand-in for Strata. Every name and number in them is made up.
+The pictures show the window with Strata chosen, fed by a stand-in for the real server. Every name and number in
+them is made up. With Basalt chosen, the same tabs show Basalt's settings, figures and messages.
 
 ## What it does
 
-- **Settings** with **Save**, **Start** and **Stop**. Each setting is one `strata launch` flag, explained in a sentence.
-  Every setting `strata launch` has is there. The ones most people change show first; **Show every setting** shows
-  the rest, and **Find a setting** finds one by a word or by Strata's own flag.
+For Strata and for Basalt alike:
+
+- **Settings** with **Save**, **Start** and **Stop**. Every setting the server has is there, each explained in a
+  sentence: for Strata every flag of `strata launch`, for Basalt every setting of its guide, kept in Basalt's own
+  config file. The ones most people change show first; **Show every setting** shows the rest, and **Find a setting**
+  finds one by a word or by the server's own name for it.
 - **Performance**, once a second: what the model is doing and how fast, each answer's speed, where the memory goes.
-- **Log**: Strata's messages in plain words and in colour. API keys are never shown.
-- **Setup**: where Strata is, which model or saved preset to start, and the exact command Start runs.
+- **Log**: the server's messages in plain words and in colour. API keys are never shown.
+- **Setup**: which server the window looks after, where it is, what it starts, and the exact command Start runs.
 - **App**: open at sign-in (off by default), update check, light or dark colours.
-- **Strata updates**: it looks once a day for a newer Strata and can run Strata's own updater for you.
-- It asks you before a start that would download a model, and before any update.
-- **Basalt** instead of Strata, if you choose it: the window then starts, stops and watches Basalt. See below.
+- The window always says which of the two servers answers on the port, and never starts one while the other holds it.
+
+For one of them only:
+
+- **Strata:** it asks you before a start that would download a model. It looks once a day for a newer Strata and
+  can run Strata's own updater for you, after you say yes.
+- **Basalt:** it starts Basalt as a systemd service (Linux only) or with a command (Windows and Linux). What Basalt
+  is known to refuse (graphics-card settings that do not fit together, a number outside Basalt's limits, a setting
+  name it does not have) is not written into its config file. Basalt is not updated from here.
 
 ## Install
 
-You need Strata's Terminal first (the `strata` command):
-[how to install Strata](https://github.com/Niko1221/Strata/blob/main/docs/INSTALL.md#the-terminal).
+You need one of the two servers first. The launcher installs neither.
+
+- **Strata:** Strata's Terminal (the `strata` command):
+  [how to install Strata](https://github.com/Niko1221/Strata/blob/main/docs/INSTALL.md#the-terminal).
+- **Basalt:** see [Basalt's project page](https://github.com/jesdga95/basalt).
 
 **Windows:** download `StrataLauncher-…-x64.msi` from the [latest release](../../releases/latest) and double-click
 it. It installs for you only and needs no administrator rights. The installer is not signed, so Windows may ask:
@@ -61,19 +75,21 @@ git clone https://github.com/borexola/strata-launcher.git
 ./strata-launcher/install.sh
 ```
 
-## First start
+## First start with Strata
 
-The launcher looks for `strata` by itself. If it does not find it, it asks **Where is Strata?** Choose the folder
-where Strata's Terminal is installed (the one with a `bin` folder that holds `strata`).
+The launcher opens with Strata chosen and looks for `strata` by itself. If it does not find it, it asks
+**Where is Strata?** Choose the folder where Strata's Terminal is installed (the one with a `bin` folder that holds
+`strata`). If you use Basalt and not Strata, press **Later** and go on with the next section.
 
 On the **Setup** tab pick what to start: a model Strata has set up, model files you already have, or a preset saved
 in Strata. Then change what you want on **Settings** and press **Start**.
 
 A setting left on **Strata's default** adds no flag, so Strata decides.
 
-## Basalt instead of Strata
+## First start with Basalt
 
-The launcher can look after a Basalt server instead. Strata stays the default; nothing changes until you switch.
+The launcher looks after a Basalt server in the same way. Strata is chosen until you switch, and nothing changes
+until you do.
 
 1. On the **Setup** tab, under **Server**, choose **Basalt**. The choice is saved at once.
 2. Choose how Basalt is started:
@@ -124,7 +140,6 @@ Basalt keeps its settings in its config file, so that file is where they live:
 - An API key is never put into the config file from here and never shown; Basalt takes it from its key file.
 
 Which settings the tab shows is a list you can change: see [docs/CUSTOMIZE.md](docs/CUSTOMIZE.md).
-The launcher does not contain Basalt; it runs the Basalt you installed.
 
 ## Update and uninstall
 
@@ -138,7 +153,10 @@ The launcher does not contain Basalt; it runs the Basalt you installed.
 - **Uninstall, Linux:** `./uninstall.sh` (add `--settings` to remove your settings too).
 
 The launcher's own update check is one request to GitHub for this project's latest release. Nothing about you or
-your PC is sent. Both daily checks can be switched off on the App tab. Strata, its models and a running server are never touched.
+your PC is sent. Both daily checks can be switched off on the App tab.
+
+Updating or removing the launcher changes nothing of Strata, Basalt or their models. A Strata server that runs, and a
+Basalt that runs as a service, keep running.
 
 ## Where your files are
 
@@ -150,8 +168,9 @@ your PC is sent. Both daily checks can be switched off on the App tab. Strata, i
 
 ## Make it yours
 
-**Extra flags** on the Setup tab are added to every start. The list of settings itself is data: you can add, change
-or hide settings in your own `options.json`. See [docs/CUSTOMIZE.md](docs/CUSTOMIZE.md).
+With Strata chosen, **Extra flags** on the Setup tab are added to every start. With Basalt chosen, **Other settings**
+on the Settings tab takes any other setting Basalt has. The lists of settings themselves are data, one for each
+server: you can add, change or hide settings in your own `options.json`. See [docs/CUSTOMIZE.md](docs/CUSTOMIZE.md).
 
 ## Limits
 
@@ -163,11 +182,16 @@ or hide settings in your own `options.json`. See [docs/CUSTOMIZE.md](docs/CUSTOM
   **Engine details**.
 - **Stop** runs `strata launch --stop` (for Basalt: see above). One window per person. No tray icon.
 - Basalt was tested end to end against a stand-in on Linux. With the real Basalt only reading its status and its
-  files was tried, not Start or Stop. A Basalt started by a command was not tried on Windows.
+  files was tried, not Save, Start or Stop.
+- On Windows, Basalt started and stopped by a command was tested against the stand-in, by this project's automatic
+  checks only. Nobody has tried it by hand on a Windows PC, and not with a real Basalt.
+- Several graphics cards were only simulated. Nothing was run on a PC with two or more real cards.
 
 ## More
 
 - [Working on the code, tests and builds](docs/DEVELOPMENT.md)
 - License: MIT. See [LICENSE](LICENSE).
-- [Strata](https://github.com/Niko1221/Strata) is by Niko1221 and the Strata contributors (MIT). This project ships
-  none of Strata's code or artwork. The window uses Qt through PySide6 (LGPL v3) and psutil (BSD).
+- [Strata](https://github.com/Niko1221/Strata) is by Niko1221 and the Strata contributors (MIT).
+  [Basalt](https://github.com/jesdga95/basalt) is by jesdga95 and the Basalt contributors (MIT). This project ships
+  neither server and none of their artwork. Of their code it holds only lists of the names of their settings, so the
+  window can show and check them. The window uses Qt through PySide6 (LGPL v3) and psutil (BSD).

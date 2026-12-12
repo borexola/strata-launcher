@@ -1,5 +1,8 @@
 # Working on Strata Launcher
 
+Strata Launcher is a desktop window for two local AI servers, Strata and Basalt. It looks after one at a time, and
+both halves are tested the same way: against stand-ins, never against a real server.
+
 ```bash
 git clone https://github.com/borexola/strata-launcher.git
 cd strata-launcher
@@ -45,11 +48,16 @@ one with `STRATA_LAUNCHER_SYSTEMCTL`, so they never ask the real systemd.
 | `src/strata_launcher/ui/` | The window (Qt, through PySide6). |
 | `packaging/` | The PyInstaller recipe, the WiX installer and its test, the Linux download. |
 
-**Try it without Strata:**
+**Try it without a real server:**
 
 ```bash
-python tools/make_demo_config.py /tmp/demo-settings
+python tools/make_demo_config.py /tmp/demo-settings                    # the stand-in Strata
 STRATA_LAUNCHER_CONFIG_DIR=/tmp/demo-settings python -m strata_launcher
+```
+
+```bash
+python tools/make_demo_config.py /tmp/demo-basalt --server basalt      # the stand-in Basalt, started by a command
+STRATA_LAUNCHER_CONFIG_DIR=/tmp/demo-basalt python -m strata_launcher
 ```
 
 **The self-test** opens the real window, presses its real buttons (Save, Start three times, every tab, Stop twice, the

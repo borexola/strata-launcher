@@ -1,6 +1,7 @@
-"""Strata Launcher: a small desktop window to set up, start, stop and watch a Strata server.
+"""Strata Launcher: a small desktop window to set up, start, stop and watch a local AI server, Strata or Basalt.
 
-An unofficial companion to Strata (https://github.com/Niko1221/Strata).
+Unofficial: not made or endorsed by Strata (https://github.com/Niko1221/Strata) or by Basalt
+(https://github.com/jesdga95/basalt). It contains neither server and runs the one that is installed.
 """
 
 __version__ = "0.0.1"
@@ -13,6 +14,7 @@ APP_ID = "strata-launcher"
 GITHUB_REPO = "borexola/strata-launcher"
 
 STRATA_URL = "https://github.com/Niko1221/Strata"
+BASALT_URL = "https://github.com/jesdga95/basalt"
 
 
 def repo_is_set(repo: str = "") -> bool:

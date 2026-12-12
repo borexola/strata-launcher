@@ -37,6 +37,7 @@ from PySide6.QtWidgets import (
 
 from .. import (
     APP_NAME,
+    BASALT_URL,
     GITHUB_REPO,
     STRATA_URL,
     __version__,
@@ -825,8 +826,9 @@ class MainWindow(QMainWindow):
         card5 = Card("About")
         project = f'<a href="https://github.com/{GITHUB_REPO}">github.com/{GITHUB_REPO}</a>' if repo_is_set() else ""
         about = label(f"<b>{APP_NAME} {__version__}</b><br>"
-                      f"An unofficial companion to <a href=\"{STRATA_URL}\">Strata</a>. It is not made or endorsed by the Strata project. "
-                      "It does not contain Strata: it runs the Strata you installed.<br>"
+                      f"An unofficial window for two local AI servers, <a href=\"{STRATA_URL}\">Strata</a> and "
+                      f"<a href=\"{BASALT_URL}\">Basalt</a>. It is not made or endorsed by either project. "
+                      "It contains neither server: it runs the Strata or the Basalt you installed.<br>"
                       + (f"Project page: {project}" if project else ""), "", wrap=True, rich=True)
         about.setOpenExternalLinks(True)
         card5.add(about)

@@ -2296,7 +2296,8 @@ class MainWindow(QMainWindow):
         elif state["kind"] == "busy":
             phase = state["phase"].capitalize()
             slots = f"{state['running']} of {state['slots'] or '?'} slots busy" + (f", {state['queued']} waiting" if state["queued"] else "")
-            t["state"].set(phase, slots)
+            doing, _, what = phase.partition(": ")              # "Writing a tool call: shell": the tool goes in the small line
+            t["state"].set(doing, f"{what} · {slots}" if what else slots)
             if state["generated"]:
                 tps = state["tok_s"]
                 t["speed"].set(f"{tps:.1f}" if tps else "-", f"tok/s · {state['generated']:,} tokens in {state['elapsed']:.0f} s")

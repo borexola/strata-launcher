@@ -194,6 +194,20 @@ is using without asking first.
 
 Newest first. One entry per piece of work: what changed, how it was checked, what was not checked.
 
+### 2026-12-11: the Performance tiles stay in one row (branch `steady-tiles`)
+
+The owner saw the tiles of the Performance tab disappear and reappear. Cause: a tile was as wide as its big word,
+and the tiles go into rows of two when four do not fit. While Basalt wrote a tool call the word was "Writing a tool
+call: shell", too wide for four in a row, so the "Right now" row became two rows and back again whenever an answer
+started or ended, and everything under it jumped (128 pixels in a recording against a real Basalt).
+
+- The big word no longer decides a tile's width. A word that does not fit is shortened with "…" and shown whole
+  when the pointer rests on it. The rows change only when the window's width changes.
+- "Writing a tool call: shell" shows "Writing a tool call" big and "shell · 1 of 2 slots busy" under it.
+
+Checked on Linux: the whole suite, lint, and a new test that the "Right now" row stays four across at 1000 pixels
+whatever the tiles say.
+
 ### 2026-12-11: a time on every Log line, and when the last answer ended (branch `log-times`)
 
 Version 0.1.0 was released (tag `v0.1.0`, published by the release workflow). After it, on the owner's request:

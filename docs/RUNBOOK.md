@@ -194,6 +194,31 @@ is using without asking first.
 
 Newest first. One entry per piece of work: what changed, how it was checked, what was not checked.
 
+### 2026-12-11: version 0.1.0 (branch `release-0.1.0`)
+
+Pull request 4 was merged into `main` by the owner. The version is now 0.1.0, the first release since 0.0.1: the
+Settings tab for both servers, several graphics cards, the Windows fixes and the new wording.
+
+- The number lives in one place, `src/strata_launcher/__init__.py`. The package, both builds and the release
+  workflow read it from there; the installer's upgrade check builds its own higher version (99.0.0).
+- A person on 0.0.1 is told: the update check of 0.0.1 is the same code as now. It asks GitHub for the latest
+  release at most once a day, a few seconds after the window opens, and sees 0.1.0 as newer. On Windows it offers
+  **Download and install** (the `.msi`), on Linux **Open the download page**. Drafts and pre-releases are ignored.
+- The settings file is still version 2, so 0.0.1's settings are read as they are.
+- Before the release everything public was checked for personal details: the files, the README's pictures, commit
+  messages and the pull requests. None: no contact details, machine names, home paths, addresses other than
+  `127.0.0.1`, `0.0.0.0` and the documentation address `192.0.2.5`, or keys other than made-up test values. The
+  owner's name in GitHub's merge commits stays; the owner does not hide it. The "Generated with" line was taken out
+  of the texts of pull requests 1 and 2.
+
+Not changed: `docs/screenshots/settings.png` still shows "Speed or quality (DeepSeek models)", a Strata setting
+that was taken out. The pictures are made by `tools/make_screenshots.py` against the stand-in Strata; remaking them
+needs a screen or the offscreen platform and a look at each picture.
+
+A release: once this is on `main`, push the tag `v0.1.0`. The release workflow checks that the tag matches the
+version, runs the tests, builds the Windows installer and the Linux download, and publishes them with
+`SHA256SUMS.txt`.
+
 ### 2026-12-11: the repo says it is for both servers (branch `describe-both-servers`, not merged)
 
 Pull request 3 was merged into `main` by the owner. After it the texts that describe the launcher still said

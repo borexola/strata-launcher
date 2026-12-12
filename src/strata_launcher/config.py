@@ -61,8 +61,9 @@ def fresh(platform: str | None = None) -> dict:
     return cfg
 
 
-def migrate(data) -> tuple[dict, list[str]]:
+def migrate(data, platform: str | None = None) -> tuple[dict, list[str]]:
     """Brings a stored file of any earlier shape up to the current one. Returns (config, notes in plain words).
+    What the file does not say, or says in a way that cannot be read, is as on a first run on this system (fresh).
 
     Version 1 files had the model as flat fields and stored the address of the engine log; version 2 groups the
     model fields under "source" and finds the log by asking Strata. Unknown fields are dropped; fields of the
@@ -70,7 +71,7 @@ def migrate(data) -> tuple[dict, list[str]]:
     """
     notes: list[str] = []
     if not isinstance(data, dict):
-        return fresh(), ["The settings file was not readable as settings. Starting with fresh settings."]
+        return fresh(platform), ["The settings file was not readable as settings. Starting with fresh settings."]
     data = copy.deepcopy(data)
     version = data.get("version", 1)
     if not isinstance(version, int) or isinstance(version, bool):
@@ -91,7 +92,7 @@ def migrate(data) -> tuple[dict, list[str]]:
         if isinstance(data.get("base_flags"), list) and not data.get("extra_flags"):
             data["extra_flags"] = " ".join(_quote(str(x)) for x in data["base_flags"])
         notes.append("Your settings were brought up to this version's layout.")
-    out = fresh()
+    out = fresh(platform)
     for key, default in DEFAULTS.items():
         if key == "version" or key not in data:
             continue
@@ -112,7 +113,7 @@ def migrate(data) -> tuple[dict, list[str]]:
     if out["server"] not in SERVERS:
         out["server"] = "strata"
     if out["basalt"]["how"] not in BASALT_HOW:
-        out["basalt"]["how"] = "systemd"
+        out["basalt"]["how"] = fresh(platform)["basalt"]["how"]      # a systemd service on Linux, a command elsewhere
     if out["source"]["kind"] not in SOURCE_KINDS:
         out["source"]["kind"] = "model"
     if out["theme"] not in ("system", "light", "dark"):

@@ -1,6 +1,7 @@
 """Basalt: finding it, reading its files and answers, its commands, and telling it from Strata. No window, no server."""
 import json
 import os
+import sys
 import time
 
 import pytest
@@ -171,10 +172,14 @@ def test_commands(tmp_path):
 
 
 def test_settings_file_keeps_strata_the_default():
-    fresh = config.fresh()
-    assert fresh["server"] == "strata" and fresh["basalt"]["how"] == "systemd"
-    cfg, _notes = config.migrate({"version": 2, "server": "llama", "basalt": {"how": "magic", "unit": "basalt.service", "config": 7}})
-    assert cfg["server"] == "strata" and cfg["basalt"]["how"] == "systemd" and cfg["basalt"]["unit"] == "basalt.service" and cfg["basalt"]["config"] == ""
+    for system, how in (("linux", "systemd"), ("win32", "command"), ("darwin", "command")):      # a systemd service exists on Linux only
+        fresh = config.fresh(system)
+        assert fresh["server"] == "strata" and fresh["basalt"]["how"] == how, system
+        cfg, _notes = config.migrate({"version": 2, "server": "llama", "basalt": {"how": "magic", "unit": "basalt.service", "config": 7}}, system)
+        assert cfg["server"] == "strata" and cfg["basalt"]["how"] == how, system      # a way of starting nobody knows: this system's own
+        assert cfg["basalt"]["unit"] == "basalt.service" and cfg["basalt"]["config"] == ""
+        assert config.migrate({"version": 2, "server": "basalt"}, system)[0]["basalt"]["how"] == how, system      # a file that does not say
+    assert config.fresh()["basalt"]["how"] == ("systemd" if sys.platform.startswith("linux") else "command")     # and on the system the test runs on
     cfg, _notes = config.migrate({"version": 2, "server": "basalt"})
     assert cfg["server"] == "basalt"
     old, _notes = config.migrate({"version": 1, "strata": "/x/strata", "model": "q2"})     # files from before Basalt

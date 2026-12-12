@@ -194,6 +194,33 @@ is using without asking first.
 
 Newest first. One entry per piece of work: what changed, how it was checked, what was not checked.
 
+### 2026-12-11: first Windows checks of pull request 3, and an install on one PC
+
+**The checks** (GitHub Actions, at the commit "After the second review: ..."): the tests passed on Linux (Python 3.10
+and 3.13) and failed on Windows (both): 2 failed, 214 passed, 25 skipped. Because the tests failed, the Windows
+installer and the Linux download were not built in that run.
+
+- Both failures were tests that still expected Linux on every system, not faults of the program: one expected a first
+  run to start Basalt as a systemd service everywhere, one read a setting Basalt has on Linux only. Both now say what
+  holds on each system. Found beside them and fixed: a saved start method that cannot be read fell back to "systemd
+  service" on Windows too; it now falls back to the system's own (`config.migrate`).
+- New on Windows in that run, and passed: Basalt started and stopped by command through the real window
+  (`tests/test_window_basalt_command.py`), the narrow-window test, the settings-folder tests, the self-test.
+- The 25 skipped on Windows: 21 in `tests/test_window_basalt.py` (the whole file was Linux only), and 4 that are about
+  Linux things (a systemd unit's fields, file modes, the autostart folder twice). Of the 21, four need no systemd
+  service and now run on every system: a start that fails, a new port that must not leave two Basalts, a config file
+  that is gone, and Strata as the default. Fifteen need a systemd service and two a POSIX signal or process tree; each
+  carries its reason. The four have not run on Windows yet; the next run of the checks shows it.
+
+Checked on Linux: 241 tests pass, lint clean; the two fixed tests were also called with the system name set to
+Windows and macOS by hand.
+
+**The install.** After the owner said so, the branch (with the runbook commit after the pull request) was built with
+`packaging/linux/build.sh` and installed on one Linux PC with the release folder's `install.sh`. Before that the
+packaged program passed the self-test in all three modes on stand-ins. The program that was installed before is kept
+as `app.before-settings-tab` beside `app`, the settings as `config.json.before-settings-tab`. To go back: "Roll back"
+above, with those names. Basalt was not restarted for it.
+
 ### 2026-12-11: after the second review (branch `basalt-settings-tab`, not merged)
 
 Committed on the branch on 2026-12-11 as one commit ("After the second review: ..."). Pushed the same day, after a

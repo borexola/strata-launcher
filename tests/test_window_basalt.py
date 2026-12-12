@@ -11,7 +11,11 @@ from pathlib import Path
 import pytest
 
 pytest.importorskip("PySide6")
-pytestmark = pytest.mark.skipif(os.name == "nt", reason="Basalt and its systemd service are tested on Linux")
+# Most tests here run Basalt as a systemd service, which exists on Linux only, through the stand-in systemctl (a shell
+# script). The tests without a mark start Basalt by command or start nothing, and run on every system.
+needs_systemd = pytest.mark.skipif(os.name == "nt", reason="Basalt as a systemd service exists on Linux only")
+needs_posix = pytest.mark.skipif(os.name == "nt", reason="uses a POSIX signal or the POSIX process tree; "
+                                                         "tests/test_window_basalt_command.py starts and stops Basalt by command on every system")
 
 from conftest import free_port  # noqa: E402
 from PySide6.QtCore import QCoreApplication  # noqa: E402
@@ -73,6 +77,7 @@ def unit_state():
     return out.strip()
 
 
+@needs_systemd
 def test_basalt_as_a_systemd_service_start_restart_stop(basalt_env):
     write_config(basalt_env)
     win = open_window()
@@ -109,6 +114,7 @@ def test_basalt_as_a_systemd_service_start_restart_stop(basalt_env):
         close(win)
 
 
+@needs_posix
 def test_basalt_started_by_the_launcher_with_a_command(basalt_env):
     write_config(basalt_env, how="command")
     win = open_window()
@@ -128,6 +134,7 @@ def test_basalt_started_by_the_launcher_with_a_command(basalt_env):
         close(win)
 
 
+@needs_posix
 def test_a_basalt_whose_engine_ended_is_not_called_running(basalt_env):
     import signal
     write_config(basalt_env, how="command")
@@ -163,6 +170,7 @@ def test_a_failed_basalt_start_says_so(basalt_env, monkeypatch):
         close(win)
 
 
+@needs_systemd
 def test_opens_set_to_strata_when_strata_runs_and_basalt_then_will_not_start(basalt_env):
     write_config(basalt_env)                                 # set to Basalt last time
     r = subprocess.run([sys.executable, str(FAKE_STRATA), "launch", "--model", "demo-q4", "--port", str(basalt_env["port"]), "--restart", "--yes", "--no-tui"],
@@ -188,6 +196,7 @@ def test_opens_set_to_strata_when_strata_runs_and_basalt_then_will_not_start(bas
         subprocess.run([sys.executable, str(FAKE_STRATA), "launch", "--stop"], capture_output=True)
 
 
+@needs_systemd
 def test_opens_set_to_basalt_when_basalt_runs_and_reads_its_settings_from_it(basalt_env):
     write_config(basalt_env, server="strata", config="", key_file="", log="", unit="")    # Basalt never set up here
     r = subprocess.run([basalt_env["systemctl"], "--user", "start", basalt_env["unit"]], capture_output=True, text=True)
@@ -220,6 +229,7 @@ def test_opens_set_to_basalt_when_basalt_runs_and_reads_its_settings_from_it(bas
         close(win)
 
 
+@needs_systemd
 def test_with_nothing_running_the_last_choice_stays(basalt_env):
     write_config(basalt_env)
     win = open_window()
@@ -250,6 +260,7 @@ def saved_basalt(env):
     return config.load(env["cfg_dir"] / "config.json")[0]["basalt"]
 
 
+@needs_systemd
 def test_the_setup_tab_shows_what_the_service_starts_not_an_old_saved_config(basalt_env):
     """The service was pointed at another config after the launcher saved the first one. The window must not go on
     showing the first one as if Basalt used it."""
@@ -277,6 +288,7 @@ def test_the_setup_tab_shows_what_the_service_starts_not_an_old_saved_config(bas
         close(win)
 
 
+@needs_systemd
 def test_a_service_changed_while_the_window_is_open_a_config_that_is_gone_and_a_service_that_cannot_be_read(basalt_env, monkeypatch):
     from strata_launcher.ui import window
     monkeypatch.setattr(window, "UNIT_ASK_EVERY", 0.0)        # the test does in a second what a person does in minutes
@@ -318,6 +330,7 @@ def test_a_service_changed_while_the_window_is_open_a_config_that_is_gone_and_a_
         close(win)
 
 
+@needs_systemd
 def test_start_follows_a_service_that_was_pointed_at_another_port(basalt_env):
     """The service is changed while the window is open and Start is pressed without a look at the Setup tab: Start waits
     for Basalt where the service's config says, not where the saved one said."""
@@ -342,6 +355,7 @@ def test_start_follows_a_service_that_was_pointed_at_another_port(basalt_env):
         stop_basalt_stand_ins(port)
 
 
+@needs_systemd
 def test_fill_in_from_the_service_and_copy_the_key(basalt_env):
     write_config(basalt_env, config="", key_file="", log="")
     win = open_window()
@@ -390,6 +404,7 @@ def test_strata_stays_the_default_and_unchanged(fake_env):
         subprocess.run([sys.executable, str(FAKE_STRATA), "launch", "--stop"], capture_output=True)
 
 
+@needs_systemd
 def test_the_command_line_follows_the_choice(basalt_env):
     write_config(basalt_env)
     env = dict(os.environ)
@@ -413,6 +428,19 @@ def other_port():
     return free_port()
 
 
+def one_basalt(config, port):
+    """Exactly one Basalt runs with this config file, and it listens on this port. On Windows the stand-in is a command
+    file, so the command reader that runs it has the same words in its command line: it is the server's parent, not a
+    second Basalt, and it ends with it."""
+    listening = serverctl.basalt_processes(port)
+    found = serverctl.basalt_servers(config)
+    if len(listening) != 1 or not found:
+        return False
+    family = {listening[0].pid} | {p.pid for p in listening[0].parents()}
+    return all(p.pid in family for p in found)
+
+
+@needs_systemd
 def test_basalt_settings_come_from_the_config_file_and_save_writes_them(basalt_env):
     from strata_launcher import basaltconf
     write_config(basalt_env)
@@ -455,6 +483,7 @@ def test_basalt_settings_come_from_the_config_file_and_save_writes_them(basalt_e
         close(win)
 
 
+@needs_systemd
 def test_restart_with_these_settings_writes_basalts_file_first(basalt_env):
     write_config(basalt_env)
     win = open_window()
@@ -476,6 +505,7 @@ def test_restart_with_these_settings_writes_basalts_file_first(basalt_env):
         close(win)
 
 
+@needs_systemd
 def test_a_new_port_restarts_the_service_on_it(basalt_env):
     write_config(basalt_env)
     new_port = other_port()
@@ -512,14 +542,14 @@ def test_a_new_port_never_leaves_two_basalts(basalt_env):
         win.btn_start.click()
         assert pump(lambda: win.busy is None and ready(win), 40), [t for _k, t in win.records][-10:]
         assert not old[0].is_running() and serverctl.holder(basalt_env["url"]) == "" and win.moved_from == ""
-        assert len(serverctl.basalt_processes(new_port)) == 1 and len(serverctl.basalt_servers(basalt_env["config"])) == 1
+        assert one_basalt(basalt_env["config"], new_port)
         win2_cfg = dict(win.cfg)                             # and without the window's memory of it: the config file names the Basalt to end
         data = basalt_file(basalt_env)
         data["server"]["port"] = basalt_env["port"]
         Path(basalt_env["config"]).write_text(json.dumps(data), encoding="utf-8")
         ok, message = serverctl.BasaltControl().start(win2_cfg, basalt_env["url"], lambda line: None)
         assert ok, message
-        assert not serverctl.basalt_processes(new_port) and len(serverctl.basalt_servers(basalt_env["config"])) == 1
+        assert not serverctl.basalt_processes(new_port) and one_basalt(basalt_env["config"], basalt_env["port"])
         win.btn_stop.click() if win.btn_stop.isEnabled() else None
     finally:
         close(win)
@@ -527,6 +557,7 @@ def test_a_new_port_never_leaves_two_basalts(basalt_env):
             serverctl.end_processes([p for p in serverctl.basalt_processes(port) if "fake_basalt" in " ".join(p.cmdline())], wait=5)
 
 
+@needs_systemd
 def test_a_config_file_with_comments_is_shown_and_never_rewritten(basalt_env):
     write_config(basalt_env)
     config_file = Path(basalt_env["config"])
@@ -545,6 +576,7 @@ def test_a_config_file_with_comments_is_shown_and_never_rewritten(basalt_env):
         close(win)
 
 
+@needs_systemd
 def test_the_settings_tab_says_when_basalt_runs_with_older_settings(basalt_env):
     write_config(basalt_env)
     win = open_window()
@@ -572,6 +604,7 @@ def test_a_config_file_that_is_gone_greys_basalts_settings_out(basalt_env):
         close(win)
 
 
+@needs_systemd
 def test_with_strata_chosen_basalts_settings_are_out_of_the_way(basalt_env):
     write_config(basalt_env, server="strata")
     stamp = Path(basalt_env["config"]).stat().st_mtime_ns

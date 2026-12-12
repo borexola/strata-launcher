@@ -163,7 +163,10 @@ def test_the_file_keeps_its_mode(conf, settings):
 def test_values_the_list_did_not_foresee(settings):
     s = by_key(settings)
     assert basaltconf.shown(s["vram_reserve"], True, "1024") == 1024 and basaltconf.shown(s["vram_reserve"], True, True) is None
-    assert basaltconf.shown(s["idle_sleep"], True, 90.5) is None and basaltconf.shown(s["idle_sleep"], True, 90.0) == 90
+    assert basaltconf.shown(s["vram_reserve"], True, 90.5) is None and basaltconf.shown(s["vram_reserve"], True, 90.0) == 90
+    on_linux = by_key(basaltconf.load_settings(user_file=Path("does-not-exist.json"), platform="linux")[0])
+    assert "idle_sleep" in on_linux and basaltconf.shown(on_linux["idle_sleep"], True, 90.0) == 90      # a setting Basalt has on Linux only
+    assert "idle_sleep" not in by_key(basaltconf.load_settings(user_file=Path("does-not-exist.json"), platform="win32")[0])
     assert basaltconf.shown(s["gpu"], True, [0, 1]) == "0,1" and basaltconf.shown(s["gpu"], True, 0) == "0"
     assert basaltconf.shown(s["fit_max_tokens"], True, False) == "false" and basaltconf.shown(s["context"], False, None) == ""
     data = json.loads(json.dumps(CONFIG))

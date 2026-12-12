@@ -131,7 +131,10 @@ def run(seconds: float = 6.0) -> int:
             problems.append("the server never answered after Start")
             step("settle")
         elif s == "restarting" and win.busy is None and up and age > 1:
-            out(f"ready again after Restart, {age:.1f} s | {counts()}")
+            now_context = (win.sample.get("health") or {}).get("max_context")
+            if state.get("context") and now_context != state["context"]:
+                problems.append(f"Basalt restarted with context size {now_context}, not the {state['context']} set on the Settings tab")
+            out(f"ready again after Restart, {age:.1f} s" + (f", context size {now_context}" if state.get("context") else "") + f" | {counts()}")
             step("stop")
         elif s == "restarting" and win.busy is None and not up and age > 20:
             problems.append("the server never answered after Restart")
@@ -158,8 +161,12 @@ def run(seconds: float = 6.0) -> int:
         elif s == "hold" and age > seconds:
             out(f"after {seconds:.0f} s running | {counts()}")
             if on_basalt:
+                if "context" in win.bfields and win.bfile.get("ok"):     # a changed Basalt setting: Restart writes its config file first
+                    wanted = "32768" if win.get_field("context", win.bfields) != "32768" else "65536"
+                    win.set_field("context", wanted, win.bfields)
+                    state["context"] = int(wanted)
                 win.btn_start.click()                                    # "Restart with these settings"
-                out("pressed Restart")
+                out(f"set Basalt's context size to {state['context']} on the Settings tab and pressed Restart" if state.get("context") else "pressed Restart")
                 step("restarting")
             else:
                 step("stop")

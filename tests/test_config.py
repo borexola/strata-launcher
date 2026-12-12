@@ -70,3 +70,10 @@ def test_not_an_object_and_newer_versions():
     assert cfg == config.fresh() and notes
     cfg, notes = config.migrate({"version": 99, "theme": "dark", "from_the_future": True})
     assert cfg["theme"] == "dark" and "from_the_future" not in cfg and any("newer version" in n for n in notes)
+
+
+def test_basalt_is_started_by_a_command_where_there_is_no_systemd():
+    """A first run: "systemd service" is the choice on Linux only. Windows and macOS have no systemd."""
+    assert config.fresh("linux")["basalt"]["how"] == "systemd"
+    assert config.fresh("win32")["basalt"]["how"] == "command" and config.fresh("darwin")["basalt"]["how"] == "command"
+    assert config.migrate({"version": 2, "basalt": {"how": "systemd", "unit": "basalt"}})[0]["basalt"]["how"] == "systemd"     # a saved choice stays

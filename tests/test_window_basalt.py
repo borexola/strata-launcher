@@ -3,7 +3,6 @@ the stand-in Basalt (tools/fake_basalt), started by the stand-in systemctl or by
 stand-in Strata."""
 import json
 import os
-import socket
 import subprocess
 import sys
 import time
@@ -14,6 +13,7 @@ import pytest
 pytest.importorskip("PySide6")
 pytestmark = pytest.mark.skipif(os.name == "nt", reason="Basalt and its systemd service are tested on Linux")
 
+from conftest import free_port  # noqa: E402
 from PySide6.QtCore import QCoreApplication  # noqa: E402
 from PySide6.QtGui import QGuiApplication  # noqa: E402
 
@@ -251,9 +251,7 @@ def saved_basalt(env):
 def test_the_setup_tab_shows_what_the_service_starts_not_an_old_saved_config(basalt_env):
     """The service was pointed at another config after the launcher saved the first one. The window must not go on
     showing the first one as if Basalt used it."""
-    with socket.socket() as s:
-        s.bind(("127.0.0.1", 0))
-        old_port = s.getsockname()[1]
+    old_port = free_port()
     old = other_config(basalt_env, "old.json", "old-model", old_port)
     write_config(basalt_env, config=old, key_file="")
     win = open_window()
@@ -321,9 +319,7 @@ def test_a_service_changed_while_the_window_is_open_a_config_that_is_gone_and_a_
 def test_start_follows_a_service_that_was_pointed_at_another_port(basalt_env):
     """The service is changed while the window is open and Start is pressed without a look at the Setup tab: Start waits
     for Basalt where the service's config says, not where the saved one said."""
-    with socket.socket() as s:
-        s.bind(("127.0.0.1", 0))
-        port = s.getsockname()[1]
+    port = free_port()
     write_config(basalt_env)
     win = open_window()
     try:
@@ -404,3 +400,185 @@ def test_the_command_line_follows_the_choice(basalt_env):
     r = run("--stop")
     assert r.returncode == 0 and "Basalt is stopped" in r.stdout, r.stdout + r.stderr
     assert unit_state() == "inactive"
+
+
+# ----- Basalt's settings on the Settings tab: read from its config file, written back on Save -----
+def basalt_file(env):
+    return json.loads(Path(env["config"]).read_text(encoding="utf-8"))
+
+
+def other_port():
+    return free_port()
+
+
+def test_basalt_settings_come_from_the_config_file_and_save_writes_them(basalt_env):
+    from strata_launcher import basaltconf
+    write_config(basalt_env)
+    config_file = Path(basalt_env["config"])
+    win = open_window()
+    try:
+        get = lambda key: win.get_field(key, win.bfields)
+        assert all(card.isHidden() for card in win.settings_cards)
+        assert not any(win.brows[key][2].isHidden() or win.brows[key][1].isHidden() for key in ("model", "context", "gpu", "port"))
+        assert all(card.isEnabled() for card in win.basalt_cards) and basalt_env["config"] in win.settings_note.text()
+        assert get("context") == "65536" and get("port") == basalt_env["port"] and get("alias") == "demo-basalt-q3"
+        assert get("running") == "" and get("vram_reserve") is None and get("model") == "models/demo.basalt"
+        assert not win.dirty and not win.basalt_edits()
+        before = config_file.read_text(encoding="utf-8")
+        win.set_field("context", "32768", win.bfields)
+        win.set_field("vram_reserve", 1024, win.bfields)
+        assert win.dirty and win.btn_save.isEnabled() and config_file.read_text(encoding="utf-8") == before     # nothing is written before Save
+        win.btn_save.click()
+        after, was = basalt_file(basalt_env), json.loads(before)
+        assert after["engine"] == {"max-context": 32768, "vram-reserve-mib": 1024}
+        assert after["models"] == was["models"] and after["server"] == was["server"]                       # the rest is as it was
+        copies = basaltconf.backups(config_file)
+        assert len(copies) == 1 and copies[0].read_text(encoding="utf-8") == before
+        assert said(win, "Wrote Basalt's config file") and said(win, "65536 → 32768") and said(win, copies[0].name)
+        assert not win.dirty and not win.basalt_edits() and get("context") == "32768"
+        stamp = basaltconf.stamp(config_file)
+        win.dirty = True                                     # a Save with no Basalt setting changed never touches Basalt's file
+        win.refresh_buttons()
+        win.btn_save.click()
+        assert not win.dirty
+        assert basaltconf.stamp(config_file) == stamp and len(basaltconf.backups(config_file)) == 1
+        data = basalt_file(basalt_env)                       # changed in an editor: the window follows by itself
+        data["engine"]["max-context"] = 8192
+        config_file.write_text(json.dumps(data), encoding="utf-8")
+        assert pump(lambda: get("context") == "8192", 10) and not win.dirty
+        win.set_field("context", "65536", win.bfields)       # "Read the file again" drops what is not saved
+        win.btn_basalt_reload.click()
+        assert get("context") == "8192" and not win.basalt_edits() and basalt_file(basalt_env)["engine"]["max-context"] == 8192
+    finally:
+        close(win)
+
+
+def test_restart_with_these_settings_writes_basalts_file_first(basalt_env):
+    write_config(basalt_env)
+    win = open_window()
+    try:
+        win.btn_start.click()
+        assert pump(lambda: ready(win), 30), [t for _k, t in win.records][-10:]
+        assert win.sample["health"]["max_context"] == 65536
+        win.set_field("context", "lots", win.bfields)        # a value Basalt's file cannot hold: nothing is written, nothing restarts
+        win.btn_start.click()
+        assert win.busy is None and said(win, '"lots" is not a whole number', "warn") and win.dirty
+        assert basalt_file(basalt_env)["engine"]["max-context"] == 65536 and not said(win, "Restarting Basalt")
+        win.set_field("context", "32768", win.bfields)
+        assert win.btn_start.text() == "Restart with these settings"
+        win.btn_start.click()
+        assert basalt_file(basalt_env)["engine"]["max-context"] == 32768 and win.busy == "Starting…"       # written before the restart
+        assert pump(lambda: win.busy is None and ready(win) and win.sample["health"].get("max_context") == 32768, 40), [t for _k, t in win.records][-10:]
+        assert len(serverctl.basalt_processes(basalt_env["port"])) == 1 and unit_state() == "active" and not win.dirty
+    finally:
+        close(win)
+
+
+def test_a_new_port_restarts_the_service_on_it(basalt_env):
+    write_config(basalt_env)
+    new_port = other_port()
+    win = open_window()
+    try:
+        win.btn_start.click()
+        assert pump(lambda: ready(win), 30), [t for _k, t in win.records][-10:]
+        win.set_field("port", new_port, win.bfields)
+        win.btn_start.click()                                # Save and Restart in one press
+        assert basalt_file(basalt_env)["server"]["port"] == new_port and said(win, "Restarting Basalt")
+        assert pump(lambda: win.busy is None and ready(win) and win.url().endswith(f":{new_port}"), 40), [t for _k, t in win.records][-10:]
+        assert serverctl.holder(basalt_env["url"]) == "" and len(serverctl.basalt_processes(new_port)) == 1 and win.moved_from == ""
+        assert unit_state() == "active"
+    finally:
+        close(win)
+        subprocess.run([sys.executable, str(ROOT / "tools" / "fake_basalt" / "fake_systemctl.py"), "--user", "stop", basalt_env["unit"]], capture_output=True)
+
+
+def test_a_new_port_never_leaves_two_basalts(basalt_env):
+    """Basalt started by the launcher's own command: after the port is changed and saved, the Basalt that still runs
+    on the old port is the one Stop and Restart mean, and a start never puts a second Basalt beside it."""
+    write_config(basalt_env, how="command")
+    new_port = other_port()
+    win = open_window()
+    try:
+        win.btn_start.click()
+        assert pump(lambda: ready(win), 30), [t for _k, t in win.records][-10:]
+        old = serverctl.basalt_processes(basalt_env["port"])
+        assert len(old) == 1
+        win.set_field("port", new_port, win.bfields)
+        win.btn_save.click()
+        assert win.moved_from == basalt_env["url"] and f"still serves on port {basalt_env['port']}" in win.settings_note.text()
+        assert win.btn_stop.isEnabled() and win.btn_start.text() == "Restart with these settings"
+        win.btn_start.click()
+        assert pump(lambda: win.busy is None and ready(win), 40), [t for _k, t in win.records][-10:]
+        assert not old[0].is_running() and serverctl.holder(basalt_env["url"]) == "" and win.moved_from == ""
+        assert len(serverctl.basalt_processes(new_port)) == 1 and len(serverctl.basalt_servers(basalt_env["config"])) == 1
+        win2_cfg = dict(win.cfg)                             # and without the window's memory of it: the config file names the Basalt to end
+        data = basalt_file(basalt_env)
+        data["server"]["port"] = basalt_env["port"]
+        Path(basalt_env["config"]).write_text(json.dumps(data), encoding="utf-8")
+        ok, message = serverctl.BasaltControl().start(win2_cfg, basalt_env["url"], lambda line: None)
+        assert ok, message
+        assert not serverctl.basalt_processes(new_port) and len(serverctl.basalt_servers(basalt_env["config"])) == 1
+        win.btn_stop.click() if win.btn_stop.isEnabled() else None
+    finally:
+        close(win)
+        for port in (new_port, basalt_env["port"]):
+            serverctl.end_processes([p for p in serverctl.basalt_processes(port) if "fake_basalt" in " ".join(p.cmdline())], wait=5)
+
+
+def test_a_config_file_with_comments_is_shown_and_never_rewritten(basalt_env):
+    write_config(basalt_env)
+    config_file = Path(basalt_env["config"])
+    text = "// my notes\n" + json.dumps(basalt_file(basalt_env), indent=2) + "\n"
+    config_file.write_text(text, encoding="utf-8")
+    win = open_window()
+    try:
+        assert win.get_field("context", win.bfields) == "65536" and "comments" in win.settings_note.text()
+        assert win.url() == basalt_env["url"]                # the port is read from a file with comments too
+        win.set_field("context", "32768", win.bfields)
+        win.btn_save.click()
+        assert said(win, "holds // comments", "warn") and win.dirty and config_file.read_text(encoding="utf-8") == text
+        win.btn_start.click()                                # and a start does not go on with settings that are not in the file
+        assert win.busy is None and unit_state() != "active"
+    finally:
+        close(win)
+
+
+def test_the_settings_tab_says_when_basalt_runs_with_older_settings(basalt_env):
+    write_config(basalt_env)
+    win = open_window()
+    try:
+        win.btn_start.click()
+        assert pump(lambda: ready(win), 30), [t for _k, t in win.records][-10:]
+        win.sample = dict(win.sample, server_started=time.time() + 5)     # Basalt started after the file was last written
+        win.refresh_settings_note()
+        assert "after Basalt started" not in win.settings_note.text()
+        win.sample = dict(win.sample, server_started=time.time() - 3600)  # the file is newer than the Basalt that runs
+        win.refresh_settings_note()
+        assert "after Basalt started" in win.settings_note.text() and "Restart with these settings" in win.settings_note.text()
+    finally:
+        close(win)
+
+
+def test_a_config_file_that_is_gone_greys_basalts_settings_out(basalt_env):
+    write_config(basalt_env, how="command", config=str(Path(basalt_env["config"]).with_name("gone.json")))
+    win = open_window()
+    try:
+        assert not any(card.isEnabled() for card in win.basalt_cards) and "cannot be shown" in win.settings_note.text()
+        win.basalt_config_edit.setText(basalt_env["config"])                # the right file is chosen: its settings appear
+        assert all(card.isEnabled() for card in win.basalt_cards) and win.get_field("context", win.bfields) == "65536"
+    finally:
+        close(win)
+
+
+def test_with_strata_chosen_basalts_settings_are_out_of_the_way(basalt_env):
+    write_config(basalt_env, server="strata")
+    stamp = Path(basalt_env["config"]).stat().st_mtime_ns
+    win = open_window()
+    try:
+        assert all(card.isHidden() for card in win.basalt_cards) and win.basalt_other_card.isHidden() and win.btn_basalt_back.isHidden()
+        assert not any(win.rows[key][2].isHidden() or win.rows[key][1].isHidden() for key in ("context", "gpu", "port"))
+        win.set_field("context", "16k")
+        win.btn_save.click()
+        assert Path(basalt_env["config"]).stat().st_mtime_ns == stamp and not said(win, "Wrote Basalt's config file")
+    finally:
+        close(win)

@@ -28,7 +28,7 @@ version = { attr = "strata_launcher.__version__" }
 where = ["src"]
 
 [tool.setuptools.package-data]
-strata_launcher = ["default_options.json", "assets/*"]
+strata_launcher = ["default_options.json", "basalt_options.json", "assets/*"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

@@ -5,6 +5,7 @@ from __future__ import annotations
 import copy
 import json
 import os
+import sys
 from pathlib import Path
 
 from . import paths
@@ -32,6 +33,8 @@ DEFAULTS = {
     "extra_flags": "",
     # The value of every setting in the settings list.
     "values": {},
+    # The Settings tab: False shows the settings most people need, True shows every setting the server has.
+    "all_settings": False,
     "start_minimized": False,
     "start_server_at_login": False,
     "own_scope": True,
@@ -50,8 +53,12 @@ DEFAULTS = {
 }
 
 
-def fresh() -> dict:
-    return copy.deepcopy(DEFAULTS)
+def fresh(platform: str | None = None) -> dict:
+    """The settings of a first run. Basalt as a systemd service exists on Linux only; elsewhere a command starts it."""
+    cfg = copy.deepcopy(DEFAULTS)
+    if not (platform or sys.platform).startswith("linux"):
+        cfg["basalt"]["how"] = "command"
+    return cfg
 
 
 def migrate(data) -> tuple[dict, list[str]]:

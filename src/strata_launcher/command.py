@@ -33,7 +33,9 @@ def setting_flags(setting: dict, value) -> list[str]:
     if value is None or value == "":
         return []
     flags = setting.get("flags_for", {}).get(str(value), setting.get("flags", []))
-    return [str(x).replace("{value}", str(value)) for x in flags]
+    if setting.get("repeat"):                              # the flags once for each word: --set a=1 --set b=2
+        return [str(x).replace("{value}", word) for word in str(value).split() for x in flags]
+    return [str(x).replace("{value}", str(value).strip() if isinstance(value, str) else str(value)) for x in flags]
 
 
 def source_flags(source: dict) -> list[str]:

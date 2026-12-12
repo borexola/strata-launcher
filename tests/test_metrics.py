@@ -56,7 +56,7 @@ def test_memory_picture_adds_up():
               "metrics": {"engine": {"expert_cache_primary_mib": 10 * 1024, "expert_cache_mib": 16 * 1024}},
               "ram_total": 64.0, "ram_avail": 40.0, "eng_locked": 6.0, "eng_work": 3.0, "eng_files": 2.0}
     bars = metrics.memory_picture(sample, SimpleNamespace(gpu0_gib=1.0, gpu1_gib=1.0, slots_gib=3.0))
-    assert [b[0] for b in bars] == ["Card A", "Card B", "RAM"]
+    assert [b[0] for b in bars] == ["Card 0 · Card A", "Card 1 · Card B", "RAM"]
     for _name, total, segs in bars:
         assert abs(sum(amount for _l, amount, _k in segs) - total) < 0.01
     a, b, ram = (dict((k, amount) for _l, amount, k in segs) for _n, _t, segs in bars)
@@ -77,3 +77,62 @@ def test_small_helpers():
     assert metrics.plural(1, "slot") == "1 slot" and metrics.plural(3, "slot") == "3 slots"
     assert metrics.short_gpu("NVIDIA GeForce Example 24GB") == "Example 24GB"
     assert metrics.ram_needed_note({"ram_total": 64.0, "ram_avail": 1.0}) and metrics.ram_needed_note({"ram_total": 64.0, "ram_avail": 30.0}) is None
+
+
+# ---------- two, three and four cards ----------
+def card(index, name, used_gib, total_gib):
+    return {"index": index, "name": name, "used": used_gib * 1024.0, "total": total_gib * 1024.0}
+
+
+def model_on(bars):
+    return {name: next((gib for label, gib, _key in segs if label == "the model"), 0.0) for name, _total, segs in bars}
+
+
+def test_basalt_on_four_cards_shows_each_cards_own_part():
+    """Basalt says for every card what it holds. The review's case: 20 / 9 / 7 / 5 GiB on four cards of mixed sizes."""
+    by_card = {i: {"model_mib": gib * 1024, "kv_mib": kv * 1024, "link_gbps": None} for i, (gib, kv) in enumerate(((20, 2), (9, 0), (7, 0), (5, 0)))}
+    sample = {"health": HEALTH, "gpus": [card(0, "Card 32", 28, 32), card(1, "Card 16", 12, 16), card(2, "Card 16", 9, 16), card(3, "Card 96", 6, 96)],
+              "metrics": {"engine": {"server": "basalt", "by_card": by_card, "expert_cache_primary_mib": 20 * 1024, "expert_cache_mib": 41 * 1024}}}
+    bars = metrics.memory_picture(sample)
+    names = [b[0] for b in bars]
+    assert names == ["Card 0 · Card 32", "Card 1 · Card 16", "Card 2 · Card 16", "Card 3 · Card 96"]       # two cards of one name: two bars
+    assert list(model_on(bars).values()) == [20.0, 9.0, 7.0, 5.0]
+    for _name, total, segs in bars:
+        assert abs(sum(x[1] for x in segs) - total) < 0.01
+    assert dict((label, gib) for label, gib, _k in bars[0][2])["request slots"] == 2.0
+    assert metrics.model_parts(sample) == "card 0 20.0 + card 1 9.0 + card 2 7.0 + card 3 5.0 GiB"
+
+
+def test_basalt_main_card_need_not_be_card_0():
+    """gpu "1,0": the main card is nvidia-smi's card 1. Each figure is drawn on the card whose number Basalt gives it."""
+    sample = {"health": HEALTH, "gpus": [card(0, "Small", 13, 16), card(1, "Big", 28, 32)],
+              "metrics": {"engine": {"server": "basalt", "by_card": {1: {"model_mib": 20 * 1024, "kv_mib": 0}, 0: {"model_mib": 9 * 1024, "kv_mib": 0}}}}}
+    assert model_on(metrics.memory_picture(sample)) == {"Card 0 · Small": 9.0, "Card 1 · Big": 20.0}
+
+
+def test_a_card_basalt_does_not_use_shows_no_model():
+    sample = {"health": HEALTH, "gpus": [card(0, "Used", 20, 32), card(1, "Idle", 1, 16)],
+              "metrics": {"engine": {"server": "basalt", "by_card": {0: {"model_mib": 18 * 1024, "kv_mib": 0}}}}}
+    assert model_on(metrics.memory_picture(sample)) == {"Card 0 · Used": 18.0, "Card 1 · Idle": 0.0}
+
+
+def test_strata_on_three_cards_does_not_guess_how_the_rest_is_divided():
+    """Strata gives the main card's part and the sum. With three cards the sum less the main card's is two cards'
+    together: neither card is shown as holding it all, and neither as holding none of the model."""
+    sample = {"health": HEALTH, "engine_pid": 1, "gpus": [card(0, "A", 22, 24), card(1, "B", 9, 16), card(2, "C", 8, 16)],
+              "metrics": {"engine": {"expert_cache_primary_mib": 10 * 1024, "expert_cache_mib": 24 * 1024}}}
+    bars = metrics.memory_picture(sample)
+    assert model_on(bars)["Card 0 · A"] == 10.0
+    for name, total, segs in bars[1:]:
+        assert [label for label, _g, _k in segs] == [metrics.UNKNOWN_SHARE, "free"], name
+        assert abs(sum(x[1] for x in segs) - total) < 0.01
+    two = dict(sample, gpus=sample["gpus"][:2])              # with two cards the rest is the second card's, as before
+    assert model_on(metrics.memory_picture(two)) == {"Card 0 · A": 10.0, "Card 1 · B": 9.0}
+
+
+def test_link_speed_names_each_card_when_there_are_several():
+    by_card = {0: {"model_mib": 9216, "link_gbps": 11.0}, 1: {"model_mib": 20480, "link_gbps": 52.3}, 2: {"model_mib": 0, "link_gbps": None}}
+    assert metrics.link_speeds({"metrics": {"engine": {"by_card": by_card, "link_gbps": 11.0}}}) == "card 0 11.0 · card 1 52.3 GB/s"
+    assert metrics.link_speeds({"metrics": {"engine": {"by_card": {0: {"link_gbps": 25.1}}}}}) == "25.1 GB/s"
+    assert metrics.link_speeds({"metrics": {"engine": {}}}, SimpleNamespace(pcie=14.2)) == "14.2 GB/s"       # Strata: one figure, from its log
+    assert metrics.link_speeds({}) == "-"

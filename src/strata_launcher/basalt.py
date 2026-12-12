@@ -13,6 +13,7 @@ import sys
 import time
 from pathlib import Path
 
+from . import basaltconf
 from .command import printable, split_flags
 from .metrics import short_gpu
 from .paths import is_windows
@@ -117,9 +118,8 @@ def read_config(path) -> dict:
     kept = _configs.get(str(p))
     if kept and kept[0] == stamp:
         return dict(kept[1])
-    import json
     try:
-        data = json.loads(p.read_text(encoding="utf-8"))
+        data = basaltconf.parse(p.read_text(encoding="utf-8"))
     except (OSError, ValueError) as e:
         out["problem"] = f"The config file could not be read ({e})."
         return out
@@ -354,7 +354,7 @@ def normalize(m, status=None) -> dict | None:
     hw = m.get("hardware") if isinstance(m.get("hardware"), dict) else {}
     static = m.get("hardware_static") if isinstance(m.get("hardware_static"), dict) else {}
     names = {g.get("index"): g.get("name") for g in static.get("gpus") or [] if isinstance(g, dict)}
-    cards, experts, kv, link = [], [], None, None
+    cards, experts, kv, link, by_card = [], [], None, None, {}
     for g in hw.get("gpus") or []:
         if not isinstance(g, dict) or not _num(g.get("mem_total")):
             continue
@@ -365,6 +365,10 @@ def normalize(m, status=None) -> dict | None:
                       "temp": _num(g.get("temp")), "power": _num(g.get("power"))})
         parts = g.get("vram_parts") if isinstance(g.get("vram_parts"), dict) else {}
         experts.append(_num(parts.get("experts")) or 0)
+        # Every card's own figures under its own number: the main card need not be the first one, nor card 0.
+        # Basalt numbers the cards as the driver does (NVML's index), and gives no parts for a card its engine does not use.
+        by_card[index] = {"model_mib": (_num(parts.get("experts")) or 0) / MIB, "kv_mib": (_num(parts.get("kv")) or 0) / MIB,
+                          "link_gbps": _num(g.get("h2d_gbps"))}
         if kv is None:
             kv = _num(parts.get("kv"))
         if link is None:
@@ -373,9 +377,14 @@ def normalize(m, status=None) -> dict | None:
     out_eng = {"model": eng.get("model"), "max_context": eng.get("max_context") or (status.get("context") or {}).get("native"),
                "version": status.get("engine") or eng.get("version"), "server": "basalt",
                "conversation_cache_slots": slots.get("total") or concurrency.get("serving")}
-    if experts and experts[0]:
-        out_eng["expert_cache_primary_mib"] = experts[0] / MIB
+    if experts and any(experts):
+        own = _num(eng.get("expert_cache_primary_mib"))      # Basalt's own figure for its main card, when it gives one
+        out_eng["expert_cache_primary_mib"] = own if own else max(experts) / MIB
         out_eng["expert_cache_mib"] = sum(experts) / MIB
+        out_eng["by_card"] = by_card
+    ram_parts = hw.get("ram_parts") if isinstance(hw.get("ram_parts"), dict) else {}
+    if _num(ram_parts.get("experts")):                       # the part of the model the engine keeps in RAM, in bytes
+        out_eng["ram_experts_mib"] = ram_parts["experts"] / MIB
     if kv:
         out_eng["slots_mib"] = kv / MIB
     if link:

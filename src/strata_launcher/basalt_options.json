@@ -1,0 +1,2475 @@
+{
+  "about": [
+    "This file lists the settings the launcher shows on the Settings tab while it is set to Basalt, and where each one",
+    "stands in Basalt's config file. Save writes the changed settings into that file; Basalt reads it when it starts.",
+    "The names, places and defaults follow Basalt 0.7.3's own guide (docs/configuration/index.md in Basalt's folder);",
+    "'Flash-Next engine' is that guide's word for the engine of Qwen3.8-Flash-Next and Qwen4-35B-A3B.",
+    "Do not edit this copy: an update replaces it. Put your changes in your own options.json instead",
+    "(the App tab has a button that opens it). In your file:",
+    "  'basalt_settings': a list. An entry with a key that exists here replaces that setting; a new key adds one.",
+    "  'basalt_remove': a list of keys to hide.",
+    "Every setting has:",
+    "  'where': the part of Basalt's config it belongs to: 'server', 'engine' or 'model' (a model's entry in 'models').",
+    "           A setting that the file already has is changed where it stands, in the model entry or in 'engine'.",
+    "  'name':  its name in the config file, for example max-context.",
+    "  'as':    how the value is written: 'text' (the default), 'int' (a whole number), 'number' (any number),",
+    "           'bool' (true or false, for the choices 'true' and 'false'), 'list' (the parts between commas) or",
+    "           'auto' (true, false or a number when the text is one, else text).",
+    "Setting types:",
+    "  choice: 'options' is a list of [value, text shown]. 'editable': true lets people type their own value.",
+    "          'options_from': 'model_files' lists the model files beside the one the config names.",
+    "  number: 'min', 'max', 'step', and 'optional': true.",
+    "  text:   free text.",
+    "An empty value takes the setting out of the file, so Basalt uses its own default. 'required': true forbids that.",
+    "'common': false hides the setting until \"Show every setting\" is on or the file gives it a value; a setting without it is always shown.",
+    "'wide': true gives the field more room, for long values such as file names.",
+    "'systems': [\"linux\"] leaves a setting out on other systems, for what Basalt has on Linux only.",
+    "A 'list' may have 'items': 'number' (the parts are written as numbers) and 'count' (how many parts it needs).",
+    "A setting this list does not name can still be set: the tab's last card takes any name and value."
+  ],
+  "settings": [
+    {
+      "key": "model",
+      "group": "Model",
+      "label": "Model file",
+      "help": "The .basalt file Basalt loads. The list shows the model files in the same folder. Another model may not take every setting below; Basalt checks them when it starts.",
+      "type": "choice",
+      "editable": true,
+      "required": true,
+      "default": "",
+      "options": [
+        [
+          "",
+          "(not set)"
+        ]
+      ],
+      "options_from": "model_files",
+      "wide": true,
+      "where": "model",
+      "name": "model"
+    },
+    {
+      "key": "alias",
+      "group": "Model",
+      "label": "Model name for programs",
+      "help": "The name programs ask for. Programs that use the old name must be changed too. Empty: the name stored in the model file.",
+      "type": "text",
+      "default": "",
+      "placeholder": "the name in the model file",
+      "wide": true,
+      "where": "model",
+      "name": "alias"
+    },
+    {
+      "key": "context",
+      "group": "Model",
+      "label": "Context size (tokens)",
+      "help": "How much text the model can hold at once. Every request slot reaches it, and conversation memory grows with it. Basalt's default is 8192.",
+      "type": "choice",
+      "default": "",
+      "options": [
+        [
+          "",
+          "Basalt's default"
+        ],
+        [
+          "8192",
+          "8192 (8K)"
+        ],
+        [
+          "32768",
+          "32768 (32K)"
+        ],
+        [
+          "65536",
+          "65536 (64K)"
+        ],
+        [
+          "131072",
+          "131072 (128K)"
+        ],
+        [
+          "262144",
+          "262144 (256K)"
+        ],
+        [
+          "524288",
+          "524288 (512K)"
+        ],
+        [
+          "1048576",
+          "1048576 (1M)"
+        ]
+      ],
+      "editable": true,
+      "as": "int",
+      "where": "engine",
+      "name": "max-context"
+    },
+    {
+      "key": "running",
+      "group": "Model",
+      "label": "Requests at the same time",
+      "help": "The most requests that run at once, 1 to 64. More slots reserve more memory at the start. Basalt's default is 1.",
+      "type": "choice",
+      "default": "",
+      "options": [
+        [
+          "",
+          "Basalt's default"
+        ],
+        [
+          "1",
+          "1"
+        ],
+        [
+          "2",
+          "2"
+        ],
+        [
+          "3",
+          "3"
+        ],
+        [
+          "4",
+          "4"
+        ],
+        [
+          "6",
+          "6"
+        ],
+        [
+          "8",
+          "8"
+        ],
+        [
+          "16",
+          "16"
+        ]
+      ],
+      "editable": true,
+      "as": "int",
+      "where": "model",
+      "name": "max-running"
+    },
+    {
+      "key": "vision",
+      "group": "Model",
+      "label": "Pictures",
+      "help": "Lets the model read pictures, if it has the part for it. Or type a card's number to run the picture reader on that card. Basalt's default is off.",
+      "type": "choice",
+      "default": "",
+      "options": [
+        [
+          "",
+          "Basalt's default"
+        ],
+        [
+          "dynamic",
+          "On (dynamic)"
+        ],
+        [
+          "cpu",
+          "On, on the processor (slow)"
+        ],
+        [
+          "off",
+          "Off"
+        ]
+      ],
+      "editable": true,
+      "where": "model",
+      "name": "vision"
+    },
+    {
+      "key": "kv_pool",
+      "group": "Model",
+      "label": "One shared pool for conversation memory",
+      "help": "On, Basalt's default: every slot takes memory from one pool as its conversation grows. Off: each slot holds memory for the whole context from the start (needs 2 or more requests at the same time).",
+      "type": "choice",
+      "default": "",
+      "options": [
+        [
+          "",
+          "Basalt's default"
+        ],
+        [
+          "true",
+          "On"
+        ],
+        [
+          "false",
+          "Off"
+        ]
+      ],
+      "as": "bool",
+      "where": "model",
+      "name": "kv-pool",
+      "common": false
+    },
+    {
+      "key": "lazy",
+      "group": "Model",
+      "label": "Load the model at the first request",
+      "help": "On: Basalt starts without the model and loads it when the first request comes. Basalt's default is off.",
+      "type": "choice",
+      "default": "",
+      "options": [
+        [
+          "",
+          "Basalt's default"
+        ],
+        [
+          "true",
+          "On"
+        ],
+        [
+          "false",
+          "Off"
+        ]
+      ],
+      "as": "bool",
+      "where": "server",
+      "name": "lazy",
+      "common": false
+    },
+    {
+      "key": "min_free_vram",
+      "group": "Model",
+      "label": "Load only with this much graphics memory free (MiB)",
+      "help": "A model that is not loaded is loaded only when this much graphics memory is free; else the request is refused (503). Basalt's default is off.",
+      "type": "number",
+      "optional": true,
+      "default": null,
+      "min": 0,
+      "max": 262144,
+      "step": 256,
+      "where": "model",
+      "name": "min-free-vram-mib",
+      "common": false
+    },
+    {
+      "key": "drafter",
+      "group": "Speed and memory",
+      "label": "Drafter",
+      "help": "For a model file with two drafters (Qwen4-35B-A3B): which one guesses words ahead. Basalt's default is DFlash 2 on one card and MTP with several.",
+      "type": "choice",
+      "default": "",
+      "options": [
+        [
+          "",
+          "Basalt's default"
+        ],
+        [
+          "dflash2",
+          "DFlash 2"
+        ],
+        [
+          "mtp",
+          "MTP"
+        ]
+      ],
+      "where": "engine",
+      "name": "drafter"
+    },
+    {
+      "key": "kv",
+      "group": "Speed and memory",
+      "label": "Conversation memory format",
+      "help": "How a conversation is kept on the card. int8 takes about half the memory of fp16. Which formats exist depends on the model.",
+      "type": "choice",
+      "default": "",
+      "options": [
+        [
+          "",
+          "Basalt's default"
+        ],
+        [
+          "fp16",
+          "fp16"
+        ],
+        [
+          "int8",
+          "int8"
+        ],
+        [
+          "nvfp4",
+          "nvfp4"
+        ],
+        [
+          "q4_0",
+          "q4_0"
+        ],
+        [
+          "k8v4",
+          "k8v4"
+        ],
+        [
+          "k8v5",
+          "k8v5"
+        ],
+        [
+          "fp8",
+          "fp8"
+        ]
+      ],
+      "editable": true,
+      "where": "engine",
+      "name": "kv"
+    },
+    {
+      "key": "vram_reserve",
+      "group": "Speed and memory",
+      "label": "Graphics memory kept free (MiB)",
+      "help": "Memory left free on the main card. Raise it if the log warns that graphics memory is low, or to leave room for other programs.",
+      "type": "number",
+      "optional": true,
+      "default": null,
+      "min": 0,
+      "max": 262144,
+      "step": 128,
+      "where": "engine",
+      "name": "vram-reserve-mib"
+    },
+    {
+      "key": "ram_reserve",
+      "group": "Speed and memory",
+      "label": "Memory (RAM) kept free (MiB)",
+      "help": "RAM left free for the rest of the system. Basalt's default is 2048. 0 keeps nothing and turns Basalt's memory guard off.",
+      "type": "number",
+      "optional": true,
+      "default": null,
+      "min": 0,
+      "max": 1048576,
+      "step": 256,
+      "where": "engine",
+      "name": "ram-reserve-mib"
+    },
+    {
+      "key": "ple_io",
+      "group": "Speed and memory",
+      "label": "Word table",
+      "help": "For models with an n-gram table (Qwen4-35B-A3B, DeepSeek, Hy4-flash). In RAM is faster and takes the RAM. Basalt's default reads it from the drive.",
+      "type": "choice",
+      "default": "",
+      "options": [
+        [
+          "",
+          "Basalt's default"
+        ],
+        [
+          "direct",
+          "Read from the drive"
+        ],
+        [
+          "ram",
+          "Kept in RAM"
+        ]
+      ],
+      "where": "engine",
+      "name": "ple-io"
+    },
+    {
+      "key": "ple_row_cache",
+      "group": "Speed and memory",
+      "label": "Word table rows kept (rows)",
+      "help": "Qwen4-35B-A3B: how many fetched rows of the n-gram table are kept, 90 bytes each. Basalt's default is 1048576; 0 is off.",
+      "type": "number",
+      "optional": true,
+      "default": null,
+      "min": 0,
+      "max": 1073741824,
+      "step": 65536,
+      "where": "engine",
+      "name": "ple-row-cache",
+      "common": false
+    },
+    {
+      "key": "ple_inflight",
+      "group": "Speed and memory",
+      "label": "Word table reads at once",
+      "help": "Qwen4-35B-A3B, word table read from the drive: how many reads may be under way. Basalt's default is 256.",
+      "type": "number",
+      "optional": true,
+      "default": null,
+      "min": 1,
+      "max": 65536,
+      "step": 16,
+      "where": "engine",
+      "name": "ple-inflight",
+      "common": false
+    },
+    {
+      "key": "expert_cache",
+      "group": "Speed and memory",
+      "label": "Experts kept in graphics memory",
+      "help": "auto, Basalt's default, takes what fits. A number is taken exactly: if it does not fit, Basalt refuses to start and says what fits.",
+      "type": "text",
+      "default": "",
+      "placeholder": "auto or a number",
+      "as": "auto",
+      "where": "engine",
+      "name": "expert-cache",
+      "common": false
+    },
+    {
+      "key": "kv_resident",
+      "group": "Speed and memory",
+      "label": "Conversation memory kept on the card (cells)",
+      "help": "Qwen3.8-Flash-Next, Qwen4-35B-A3B and Qwen3.8-27B: keep this many cells on the card and the rest in RAM. Basalt's default 0 keeps all on the card.",
+      "type": "number",
+      "optional": true,
+      "default": null,
+      "min": 0,
+      "max": 16777216,
+      "step": 4096,
+      "where": "engine",
+      "name": "kv-resident",
+      "common": false
+    },
+    {
+      "key": "resident_experts",
+      "group": "Speed and memory",
+      "label": "Experts kept in RAM",
+      "help": "Flash-Next engine only. Experts the card does not hold stay in locked RAM. Basalt turns it on by itself when the model has an expert profile.",
+      "type": "choice",
+      "default": "",
+      "options": [
+        [
+          "",
+          "Basalt's default"
+        ],
+        [
+          "true",
+          "On"
+        ],
+        [
+          "false",
+          "Off"
+        ]
+      ],
+      "as": "bool",
+      "where": "engine",
+      "name": "resident-experts",
+      "common": false
+    },
+    {
+      "key": "resident_budget",
+      "group": "Speed and memory",
+      "label": "Most RAM for experts (GiB)",
+      "help": "At most this many GiB of experts in RAM, the most used first. Basalt's default picks it from the free RAM.",
+      "type": "text",
+      "default": "",
+      "placeholder": "auto",
+      "as": "number",
+      "where": "engine",
+      "name": "resident-budget-gib",
+      "common": false
+    },
+    {
+      "key": "mmap_experts",
+      "group": "Speed and memory",
+      "label": "Experts through a file mapping",
+      "help": "Flash-Next engine only. Uses a mapping of the model file in place of the copy in RAM. The first answers after a start are slower. Basalt's default is off.",
+      "type": "choice",
+      "default": "",
+      "options": [
+        [
+          "",
+          "Basalt's default"
+        ],
+        [
+          "true",
+          "On"
+        ],
+        [
+          "false",
+          "Off"
+        ]
+      ],
+      "as": "bool",
+      "where": "engine",
+      "name": "mmap-experts",
+      "common": false
+    },
+    {
+      "key": "resident_cpu",
+      "group": "Speed and memory",
+      "label": "Mapped experts in ordinary RAM",
+      "help": "Flash-Next engine only. With the file mapping: keep the experts that are in RAM in ordinary RAM. Basalt's default is off.",
+      "type": "choice",
+      "default": "",
+      "options": [
+        [
+          "",
+          "Basalt's default"
+        ],
+        [
+          "true",
+          "On"
+        ],
+        [
+          "false",
+          "Off"
+        ]
+      ],
+      "as": "bool",
+      "where": "engine",
+      "name": "resident-cpu-experts",
+      "common": false
+    },
+    {
+      "key": "shared_arena",
+      "group": "Speed and memory",
+      "label": "Shared file for experts in RAM",
+      "help": "Flash-Next engine only. One shared file for the experts in RAM across several Basalt programs (a path on /dev/shm). Basalt's default is off.",
+      "type": "text",
+      "default": "",
+      "placeholder": "Basalt's default",
+      "wide": true,
+      "where": "engine",
+      "name": "shared-expert-arena",
+      "systems": [
+        "linux"
+      ],
+      "common": false
+    },
+    {
+      "key": "pool_workers",
+      "group": "Speed and memory",
+      "label": "Processor workers",
+      "help": "How many processor threads work on experts. Basalt's default picks it from the processor's cores.",
+      "type": "number",
+      "optional": true,
+      "default": null,
+      "min": 1,
+      "max": 1024,
+      "step": 1,
+      "where": "engine",
+      "name": "pool-workers",
+      "common": false
+    },
+    {
+      "key": "pool_affinity",
+      "group": "Speed and memory",
+      "label": "Processor workers' cores",
+      "help": "Which cores the workers are tied to. Basalt's default is auto.",
+      "type": "text",
+      "default": "",
+      "placeholder": "auto",
+      "where": "engine",
+      "name": "pool-affinity",
+      "common": false
+    },
+    {
+      "key": "stall",
+      "group": "Speed and memory",
+      "label": "End a stalled request after (seconds)",
+      "help": "When a request shows no progress for this long, Basalt ends the engine and starts it again. Basalt's default is 60; 0 means never. Raise it when prompt layers read experts from a slow drive.",
+      "type": "number",
+      "optional": true,
+      "default": null,
+      "min": 0,
+      "max": 86400,
+      "step": 10,
+      "where": "engine",
+      "name": "stall-seconds",
+      "common": false
+    },
+    {
+      "key": "cache_ram",
+      "group": "Conversations kept ready",
+      "label": "Memory (RAM) for parked conversations (MiB)",
+      "help": "A conversation that is parked comes back without reading its text again. 0 is off, which is Basalt's default.",
+      "type": "number",
+      "optional": true,
+      "default": null,
+      "min": 0,
+      "max": 1048576,
+      "step": 1024,
+      "where": "engine",
+      "name": "conversation-cache-mib"
+    },
+    {
+      "key": "cache_slots",
+      "group": "Conversations kept ready",
+      "label": "Most parked conversations",
+      "help": "How many conversations may be parked at once. Basalt's default is 4.",
+      "type": "number",
+      "optional": true,
+      "default": null,
+      "min": 1,
+      "max": 1024,
+      "step": 1,
+      "where": "engine",
+      "name": "conversation-cache-slots"
+    },
+    {
+      "key": "cache_disk",
+      "group": "Conversations kept ready",
+      "label": "Drive space for parked conversations (MiB)",
+      "help": "Parked conversations may also go to the drive. 0 is off, which is Basalt's default.",
+      "type": "number",
+      "optional": true,
+      "default": null,
+      "min": 0,
+      "max": 16777216,
+      "step": 1024,
+      "where": "engine",
+      "name": "conversation-cache-disk-mib"
+    },
+    {
+      "key": "cache_dir",
+      "group": "Conversations kept ready",
+      "label": "Folder for conversations on the drive",
+      "help": "Another folder for the parked conversations on the drive. Basalt's default is the model's cache folder.",
+      "type": "text",
+      "default": "",
+      "placeholder": "Basalt's default",
+      "wide": true,
+      "where": "engine",
+      "name": "conversation-cache-dir",
+      "common": false
+    },
+    {
+      "key": "cache_disk_queue",
+      "group": "Conversations kept ready",
+      "label": "RAM for conversations on their way to the drive (MiB)",
+      "help": "The most RAM held by conversations being written to the drive; a larger conversation is not stored. Basalt's default is 4096.",
+      "type": "number",
+      "optional": true,
+      "default": null,
+      "min": 0,
+      "max": 1048576,
+      "step": 256,
+      "where": "engine",
+      "name": "conversation-cache-disk-queue-mib",
+      "common": false
+    },
+    {
+      "key": "cache_disk_min",
+      "group": "Conversations kept ready",
+      "label": "Smallest conversation stored on the drive (tokens)",
+      "help": "Only conversations of at least this many tokens go to the drive. Basalt's default is the model's own floor (8192 for most).",
+      "type": "number",
+      "optional": true,
+      "default": null,
+      "min": 0,
+      "max": 16777216,
+      "step": 1024,
+      "where": "engine",
+      "name": "conversation-cache-disk-min-tokens",
+      "common": false
+    },
+    {
+      "key": "cache_min_free",
+      "group": "Conversations kept ready",
+      "label": "RAM kept free when parking (MiB)",
+      "help": "Physical RAM that stays free when a conversation is parked. Basalt's default is 2560.",
+      "type": "number",
+      "optional": true,
+      "default": null,
+      "min": 0,
+      "max": 1048576,
+      "step": 256,
+      "where": "engine",
+      "name": "conversation-cache-min-free-mib",
+      "common": false
+    },
+    {
+      "key": "cache_min_tokens",
+      "group": "Conversations kept ready",
+      "label": "Smallest conversation parked (tokens)",
+      "help": "Only conversations of at least this many tokens are parked. Basalt's default is 0.",
+      "type": "number",
+      "optional": true,
+      "default": null,
+      "min": 0,
+      "max": 16777216,
+      "step": 1024,
+      "where": "engine",
+      "name": "conversation-cache-min-tokens",
+      "common": false
+    },
+    {
+      "key": "cache_eviction",
+      "group": "Conversations kept ready",
+      "label": "Which parked conversation leaves first",
+      "help": "When RAM gets short: the oldest (Basalt's default), or the one whose reuse saves the least prompt reading for its size.",
+      "type": "choice",
+      "default": "",
+      "options": [
+        [
+          "",
+          "Basalt's default"
+        ],
+        [
+          "lru",
+          "The oldest"
+        ],
+        [
+          "value",
+          "The least useful for its size"
+        ]
+      ],
+      "where": "engine",
+      "name": "conversation-cache-eviction",
+      "common": false
+    },
+    {
+      "key": "cache_prefault",
+      "group": "Conversations kept ready",
+      "label": "Buffers prepared ahead for parking (MiB)",
+      "help": "Qwen4: prepares memory for parking in the background. It shares the RAM budget for parked conversations. Basalt's default is 0 (off).",
+      "type": "number",
+      "optional": true,
+      "default": null,
+      "min": 0,
+      "max": 1048576,
+      "step": 256,
+      "where": "engine",
+      "name": "conversation-cache-prefault-mib",
+      "common": false
+    },
+    {
+      "key": "prompt_cache",
+      "group": "Conversations kept ready",
+      "label": "Checkpoints per conversation",
+      "help": "How many points of a conversation Basalt can go back to without reading the text again. Basalt's default is 6; 0 reads every prompt from the start.",
+      "type": "number",
+      "optional": true,
+      "default": null,
+      "min": 0,
+      "max": 1024,
+      "step": 1,
+      "where": "engine",
+      "name": "prompt-cache",
+      "common": false
+    },
+    {
+      "key": "checkpoint_pool",
+      "group": "Conversations kept ready",
+      "label": "RAM for checkpoints (MiB)",
+      "help": "Locked RAM that the checkpoints of all slots share, held from the start. Basalt's default is 4096.",
+      "type": "number",
+      "optional": true,
+      "default": null,
+      "min": 0,
+      "max": 1048576,
+      "step": 256,
+      "where": "engine",
+      "name": "checkpoint-pool-mib",
+      "common": false
+    },
+    {
+      "key": "prompt_cache_every",
+      "group": "Conversations kept ready",
+      "label": "Checkpoint every (tokens)",
+      "help": "Flash-Next engine only. Also makes a checkpoint every this many newly read tokens. Basalt's default is 16384; 0 is off.",
+      "type": "number",
+      "optional": true,
+      "default": null,
+      "min": 0,
+      "max": 16777216,
+      "step": 1024,
+      "where": "engine",
+      "name": "prompt-cache-every",
+      "common": false
+    },
+    {
+      "key": "prompt_cache_root",
+      "group": "Conversations kept ready",
+      "label": "Checkpoint after a long system prompt (tokens)",
+      "help": "Makes a checkpoint at the end of a system prompt of at least this length. Basalt's default is 2048; 0 means never.",
+      "type": "number",
+      "optional": true,
+      "default": null,
+      "min": 0,
+      "max": 16777216,
+      "step": 256,
+      "where": "engine",
+      "name": "prompt-cache-root",
+      "common": false
+    },
+    {
+      "key": "turn_token",
+      "group": "Conversations kept ready",
+      "label": "Token that opens a turn",
+      "help": "The token id that opens a chat turn; checkpoints go at the last one. Basalt's default is 248045. Change it only for a model with another template.",
+      "type": "number",
+      "optional": true,
+      "default": null,
+      "min": -1,
+      "max": 2147483647,
+      "step": 1,
+      "where": "engine",
+      "name": "turn-token",
+      "common": false
+    },
+    {
+      "key": "tail_role_token",
+      "group": "Conversations kept ready",
+      "label": "Token of a short closing turn",
+      "help": "A short last turn that opens with this token id keeps the checkpoint in front of it. Basalt's default is -1 (off).",
+      "type": "number",
+      "optional": true,
+      "default": null,
+      "min": -1,
+      "max": 2147483647,
+      "step": 1,
+      "where": "engine",
+      "name": "tail-role-token",
+      "common": false
+    },
+    {
+      "key": "fit_max_tokens",
+      "group": "Answers",
+      "label": "Shorten answers that would not fit",
+      "help": "On: a request that asks for more tokens than the context has left gets what fits. Off, Basalt's default: such a request is refused.",
+      "type": "choice",
+      "default": "",
+      "options": [
+        [
+          "",
+          "Basalt's default"
+        ],
+        [
+          "true",
+          "On"
+        ],
+        [
+          "false",
+          "Off"
+        ]
+      ],
+      "as": "bool",
+      "where": "model",
+      "name": "fit-max-tokens"
+    },
+    {
+      "key": "reasoning_effort",
+      "group": "Answers",
+      "label": "Thinking effort",
+      "help": "For requests that say nothing about thinking themselves. Basalt's default leaves it to the model's own template.",
+      "type": "choice",
+      "default": "",
+      "options": [
+        [
+          "",
+          "Basalt's default"
+        ],
+        [
+          "none",
+          "None"
+        ],
+        [
+          "low",
+          "Low"
+        ],
+        [
+          "medium",
+          "Medium"
+        ],
+        [
+          "high",
+          "High"
+        ],
+        [
+          "xhigh",
+          "Very high"
+        ],
+        [
+          "max",
+          "Most"
+        ]
+      ],
+      "where": "model",
+      "name": "reasoning-effort"
+    },
+    {
+      "key": "reasoning_budget",
+      "group": "Answers",
+      "label": "Thinking budget (tokens)",
+      "help": "The most tokens the model may think for requests that name no budget. A request's own value wins. Basalt's default is 0.",
+      "type": "number",
+      "optional": true,
+      "default": null,
+      "min": 0,
+      "max": 1048576,
+      "step": 256,
+      "where": "model",
+      "name": "reasoning-budget-tokens"
+    },
+    {
+      "key": "answer_room",
+      "group": "Answers",
+      "label": "Tokens kept for the answer",
+      "help": "Output tokens kept for closing the thinking and for the answer: auto (Basalt's default) or a number; 0 keeps none.",
+      "type": "text",
+      "default": "",
+      "placeholder": "auto or a number",
+      "as": "auto",
+      "where": "model",
+      "name": "answer-room",
+      "common": false
+    },
+    {
+      "key": "thinking_loop",
+      "group": "Answers",
+      "label": "End thinking that repeats (tokens)",
+      "help": "Thinking ends when one token repeats this many times in a row. Basalt's default is 256; 0 turns it off.",
+      "type": "number",
+      "optional": true,
+      "default": null,
+      "min": 0,
+      "max": 1048576,
+      "step": 16,
+      "where": "model",
+      "name": "thinking-loop-tokens",
+      "common": false
+    },
+    {
+      "key": "thinking_codeblocks",
+      "group": "Answers",
+      "label": "End thinking after this many code blocks",
+      "help": "Thinking ends once it has finished this many code blocks. Basalt's default is 0 (off).",
+      "type": "number",
+      "optional": true,
+      "default": null,
+      "min": 0,
+      "max": 1024,
+      "step": 1,
+      "where": "model",
+      "name": "thinking-max-codeblocks",
+      "common": false
+    },
+    {
+      "key": "grammar",
+      "group": "Answers",
+      "label": "Hold tool calls and JSON to their form",
+      "help": "On, Basalt's default: tool calls and JSON answers are held to their schema inside the engine. Off: other JSON formats are refused.",
+      "type": "choice",
+      "default": "",
+      "options": [
+        [
+          "",
+          "Basalt's default"
+        ],
+        [
+          "true",
+          "On"
+        ],
+        [
+          "false",
+          "Off"
+        ]
+      ],
+      "as": "bool",
+      "where": "model",
+      "name": "grammar",
+      "common": false
+    },
+    {
+      "key": "gbnf_grammar",
+      "group": "Answers",
+      "label": "Requests may bring their own grammar",
+      "help": "On: a request may hold its text to its own grammar or JSON schema. Off, Basalt's default: such a request is refused.",
+      "type": "choice",
+      "default": "",
+      "options": [
+        [
+          "",
+          "Basalt's default"
+        ],
+        [
+          "on",
+          "On"
+        ],
+        [
+          "off",
+          "Off"
+        ]
+      ],
+      "where": "server",
+      "name": "gbnf-grammar",
+      "common": false
+    },
+    {
+      "key": "more_samplers",
+      "group": "Answers",
+      "label": "Requests may use the extra samplers",
+      "help": "On: a request may set tfs, typical, top_a, xtc, dynatemp and smoothing. Off, Basalt's default: such a request is refused.",
+      "type": "choice",
+      "default": "",
+      "options": [
+        [
+          "",
+          "Basalt's default"
+        ],
+        [
+          "on",
+          "On"
+        ],
+        [
+          "off",
+          "Off"
+        ]
+      ],
+      "where": "server",
+      "name": "more-samplers",
+      "common": false
+    },
+    {
+      "key": "script_filter",
+      "group": "Answers",
+      "label": "Keep other writing systems out",
+      "help": "Holds back letters of a writing system the conversation does not use: auto lowers their chance, ban-cjk forbids Chinese, Japanese and Korean. Basalt's default is off.",
+      "type": "choice",
+      "default": "",
+      "options": [
+        [
+          "",
+          "Basalt's default"
+        ],
+        [
+          "off",
+          "Off"
+        ],
+        [
+          "auto",
+          "Auto"
+        ],
+        [
+          "ban-cjk",
+          "Forbid Chinese, Japanese, Korean"
+        ]
+      ],
+      "where": "engine",
+      "name": "script-filter",
+      "common": false
+    },
+    {
+      "key": "force_call",
+      "group": "Answers",
+      "label": "Force a tool call when thinking starts over",
+      "help": "For a model that thinks in blocks: when tools are offered and it opens a second thinking block before saying or calling anything, a tool call is forced. Basalt's default is off.",
+      "type": "choice",
+      "default": "",
+      "options": [
+        [
+          "",
+          "Basalt's default"
+        ],
+        [
+          "true",
+          "On"
+        ],
+        [
+          "false",
+          "Off"
+        ]
+      ],
+      "as": "bool",
+      "where": "server",
+      "name": "force-call-on-reopen",
+      "common": false
+    },
+    {
+      "key": "temperature",
+      "group": "How words are picked",
+      "label": "Temperature",
+      "help": "0 always takes the likeliest word; higher is more varied. For requests that leave it out. Empty: the model file's own value.",
+      "type": "text",
+      "default": "",
+      "placeholder": "Basalt's default",
+      "as": "number",
+      "where": "model",
+      "name": "temperature",
+      "common": false
+    },
+    {
+      "key": "top_p",
+      "group": "How words are picked",
+      "label": "Top-p",
+      "help": "Keeps the likeliest words that together reach this share, above 0 up to 1 (1 is off). For requests that leave it out. Empty: the model file's own value.",
+      "type": "text",
+      "default": "",
+      "placeholder": "Basalt's default",
+      "as": "number",
+      "where": "model",
+      "name": "top-p",
+      "common": false
+    },
+    {
+      "key": "top_k",
+      "group": "How words are picked",
+      "label": "Top-k",
+      "help": "Keeps the K likeliest words (0 is off). For requests that leave it out. Empty: the model file's own value.",
+      "type": "number",
+      "optional": true,
+      "default": null,
+      "min": 0,
+      "max": 1000000,
+      "step": 1,
+      "where": "model",
+      "name": "top-k",
+      "common": false
+    },
+    {
+      "key": "min_p",
+      "group": "How words are picked",
+      "label": "Min-p",
+      "help": "Drops words less likely than this times the likeliest, 0 to 1 (0 is off). For requests that leave it out. Empty: the model file's own value.",
+      "type": "text",
+      "default": "",
+      "placeholder": "Basalt's default",
+      "as": "number",
+      "where": "model",
+      "name": "min-p",
+      "common": false
+    },
+    {
+      "key": "presence_penalty",
+      "group": "How words are picked",
+      "label": "Presence penalty",
+      "help": "A fixed penalty on a word that was already used. For requests that leave it out. Empty: the model file's own value.",
+      "type": "text",
+      "default": "",
+      "placeholder": "Basalt's default",
+      "as": "number",
+      "where": "model",
+      "name": "presence-penalty",
+      "common": false
+    },
+    {
+      "key": "frequency_penalty",
+      "group": "How words are picked",
+      "label": "Frequency penalty",
+      "help": "A penalty that grows with how often a word was used. For requests that leave it out. Empty: the model file's own value.",
+      "type": "text",
+      "default": "",
+      "placeholder": "Basalt's default",
+      "as": "number",
+      "where": "model",
+      "name": "frequency-penalty",
+      "common": false
+    },
+    {
+      "key": "repetition_penalty",
+      "group": "How words are picked",
+      "label": "Repetition penalty",
+      "help": "Divides the chance of words already used, above 0 (1 is off). For requests that leave it out. Empty: the model file's own value.",
+      "type": "text",
+      "default": "",
+      "placeholder": "Basalt's default",
+      "as": "number",
+      "where": "model",
+      "name": "repetition-penalty",
+      "common": false
+    },
+    {
+      "key": "penalty_last_n",
+      "group": "How words are picked",
+      "label": "Penalties look back (tokens)",
+      "help": "How far back the penalties look, at most 4096 tokens. For requests that leave it out. Empty: the model file's own value.",
+      "type": "number",
+      "optional": true,
+      "default": null,
+      "min": 0,
+      "max": 4096,
+      "step": 16,
+      "where": "model",
+      "name": "penalty-last-n",
+      "common": false
+    },
+    {
+      "key": "seed",
+      "group": "How words are picked",
+      "label": "Seed",
+      "help": "A whole number that fixes the random draw. For requests that leave it out. Empty: the model file's own value.",
+      "type": "text",
+      "default": "",
+      "placeholder": "Basalt's default",
+      "as": "number",
+      "where": "model",
+      "name": "seed",
+      "common": false
+    },
+    {
+      "key": "thinking_temperature",
+      "group": "How words are picked",
+      "label": "Temperature while thinking",
+      "help": "The temperature of the thinking part; the normal temperature applies after it. For requests that leave it out.",
+      "type": "text",
+      "default": "",
+      "placeholder": "Basalt's default",
+      "as": "number",
+      "where": "server",
+      "name": "thinking-temperature",
+      "common": false
+    },
+    {
+      "key": "tfs",
+      "group": "How words are picked",
+      "label": "Tail-free cutoff",
+      "help": "0 to 1 (0 or 1 is off). A default for requests that leave it out; it needs \"Requests may use the extra samplers\" on when it switches the sampler on.",
+      "type": "text",
+      "default": "",
+      "placeholder": "Basalt's default",
+      "as": "number",
+      "where": "server",
+      "name": "tfs",
+      "common": false
+    },
+    {
+      "key": "typical",
+      "group": "How words are picked",
+      "label": "Typical cutoff",
+      "help": "0 to 1 (0 or 1 is off). A default for requests that leave it out; it needs \"Requests may use the extra samplers\" on when it switches the sampler on.",
+      "type": "text",
+      "default": "",
+      "placeholder": "Basalt's default",
+      "as": "number",
+      "where": "server",
+      "name": "typical",
+      "common": false
+    },
+    {
+      "key": "top_a",
+      "group": "How words are picked",
+      "label": "Top-a",
+      "help": "0 to 1 (0 is off). A default for requests that leave it out; it needs \"Requests may use the extra samplers\" on when it switches the sampler on.",
+      "type": "text",
+      "default": "",
+      "placeholder": "Basalt's default",
+      "as": "number",
+      "where": "server",
+      "name": "top-a",
+      "common": false
+    },
+    {
+      "key": "xtc_threshold",
+      "group": "How words are picked",
+      "label": "XTC threshold",
+      "help": "0 to 0.5. A default for requests that leave it out; it needs \"Requests may use the extra samplers\" on when it switches the sampler on.",
+      "type": "text",
+      "default": "",
+      "placeholder": "Basalt's default",
+      "as": "number",
+      "where": "server",
+      "name": "xtc-threshold",
+      "common": false
+    },
+    {
+      "key": "xtc_probability",
+      "group": "How words are picked",
+      "label": "XTC chance",
+      "help": "0 to 1 (0 is off). A default for requests that leave it out; it needs \"Requests may use the extra samplers\" on when it switches the sampler on.",
+      "type": "text",
+      "default": "",
+      "placeholder": "Basalt's default",
+      "as": "number",
+      "where": "server",
+      "name": "xtc-probability",
+      "common": false
+    },
+    {
+      "key": "dynatemp_min",
+      "group": "How words are picked",
+      "label": "Dynamic temperature, lowest",
+      "help": "0 or more; off when it equals the highest. A default for requests that leave it out; it needs \"Requests may use the extra samplers\" on when it switches the sampler on.",
+      "type": "text",
+      "default": "",
+      "placeholder": "Basalt's default",
+      "as": "number",
+      "where": "server",
+      "name": "dynatemp-min",
+      "common": false
+    },
+    {
+      "key": "dynatemp_max",
+      "group": "How words are picked",
+      "label": "Dynamic temperature, highest",
+      "help": "0 or more. A default for requests that leave it out; it needs \"Requests may use the extra samplers\" on when it switches the sampler on.",
+      "type": "text",
+      "default": "",
+      "placeholder": "Basalt's default",
+      "as": "number",
+      "where": "server",
+      "name": "dynatemp-max",
+      "common": false
+    },
+    {
+      "key": "dynatemp_exponent",
+      "group": "How words are picked",
+      "label": "Dynamic temperature, exponent",
+      "help": "0 or more. A default for requests that leave it out; it needs \"Requests may use the extra samplers\" on when it switches the sampler on.",
+      "type": "text",
+      "default": "",
+      "placeholder": "Basalt's default",
+      "as": "number",
+      "where": "server",
+      "name": "dynatemp-exponent",
+      "common": false
+    },
+    {
+      "key": "smoothing_factor",
+      "group": "How words are picked",
+      "label": "Smoothing strength",
+      "help": "0 or more (0 is off). A default for requests that leave it out; it needs \"Requests may use the extra samplers\" on when it switches the sampler on.",
+      "type": "text",
+      "default": "",
+      "placeholder": "Basalt's default",
+      "as": "number",
+      "where": "server",
+      "name": "smoothing-factor",
+      "common": false
+    },
+    {
+      "key": "smoothing_curve",
+      "group": "How words are picked",
+      "label": "Smoothing curve",
+      "help": "A number. A default for requests that leave it out; it needs \"Requests may use the extra samplers\" on when it switches the sampler on.",
+      "type": "text",
+      "default": "",
+      "placeholder": "Basalt's default",
+      "as": "number",
+      "where": "server",
+      "name": "smoothing-curve",
+      "common": false
+    },
+    {
+      "key": "idle_sleep",
+      "group": "When nobody asks",
+      "label": "Sleep after (seconds)",
+      "help": "After this long without a request Basalt frees the graphics memory and keeps the model in RAM; it wakes in seconds. Linux only. Basalt's default is never.",
+      "type": "number",
+      "optional": true,
+      "default": null,
+      "min": 1,
+      "max": 604800,
+      "step": 30,
+      "where": "model",
+      "name": "idle-sleep",
+      "systems": [
+        "linux"
+      ]
+    },
+    {
+      "key": "idle_unload",
+      "group": "When nobody asks",
+      "label": "Unload after (seconds)",
+      "help": "After this long without a request Basalt unloads the model, which frees graphics memory for other programs. The next request loads it again. Basalt's default is never.",
+      "type": "number",
+      "optional": true,
+      "default": null,
+      "min": 1,
+      "max": 604800,
+      "step": 30,
+      "where": "model",
+      "name": "idle-unload"
+    },
+    {
+      "key": "model_cache",
+      "group": "When nobody asks",
+      "label": "RAM for models that wait their turn (MiB)",
+      "help": "With several models, on Linux: a model that another one replaces is kept in RAM up to this much in all, so coming back to it is quick. Basalt's default is off.",
+      "type": "number",
+      "optional": true,
+      "default": null,
+      "min": 0,
+      "max": 1048576,
+      "step": 1024,
+      "where": "server",
+      "name": "model-cache-mib",
+      "systems": [
+        "linux"
+      ],
+      "common": false
+    },
+    {
+      "key": "gpu",
+      "group": "Graphics cards",
+      "label": "Cards to use",
+      "help": "Card numbers as nvidia-smi shows them, for example 0 or 0,1, or all. The first is the main card. Basalt's default is card 0 alone. Two or more cards also need the next setting.",
+      "type": "text",
+      "default": "",
+      "placeholder": "Basalt's default",
+      "where": "model",
+      "name": "gpu"
+    },
+    {
+      "key": "gpu_mode",
+      "group": "Graphics cards",
+      "label": "What the cards do together",
+      "help": "Needed with two or more cards; Basalt refuses it with one. peer: the main card does every step and the others help. split: the layers are divided between the cards. pool: one whole model on each card, requests shared out.",
+      "type": "choice",
+      "default": "",
+      "options": [
+        [
+          "",
+          "Not set (one card)"
+        ],
+        [
+          "peer",
+          "peer"
+        ],
+        [
+          "split",
+          "split"
+        ],
+        [
+          "pool",
+          "pool"
+        ]
+      ],
+      "where": "model",
+      "name": "gpu-mode"
+    },
+    {
+      "key": "gpu_share",
+      "group": "Graphics cards",
+      "label": "Each card's share",
+      "help": "One number above 0 for each card, in the order of \"Cards to use\", for example 3,1. Not with one card and not with pool. Basalt's default follows from what the cards do together.",
+      "type": "text",
+      "default": "",
+      "placeholder": "Basalt's default",
+      "where": "model",
+      "name": "gpu-share",
+      "common": false
+    },
+    {
+      "key": "peer_reserve",
+      "group": "Graphics cards",
+      "label": "Helper cards: graphics memory kept free (MiB)",
+      "help": "Memory a helper card (a card after the main one) keeps free beside its part of the model. Raise it when the start says the helper card's buffers do not fit. Basalt's default is 600.",
+      "type": "number",
+      "optional": true,
+      "default": null,
+      "min": 0,
+      "max": 262144,
+      "step": 64,
+      "where": "engine",
+      "name": "peer-reserve-mib",
+      "common": false
+    },
+    {
+      "key": "peer_exclusive",
+      "group": "Graphics cards",
+      "label": "Helper cards' experts only on the card",
+      "help": "Flash-Next engine only. Experts on a helper card get no copy in RAM. Basalt decides by itself from the free RAM when this is left out.",
+      "type": "choice",
+      "default": "",
+      "options": [
+        [
+          "",
+          "Basalt's default"
+        ],
+        [
+          "true",
+          "On"
+        ],
+        [
+          "false",
+          "Off"
+        ]
+      ],
+      "as": "bool",
+      "where": "engine",
+      "name": "peer-exclusive",
+      "common": false
+    },
+    {
+      "key": "vram_elastic",
+      "group": "Graphics cards",
+      "label": "Graphics memory can be lent",
+      "help": "Flash-Next engine only. Holds the experts in pieces so that graphics memory can be lent to other programs between requests (POST /v1/vram). Basalt's default is off.",
+      "type": "choice",
+      "default": "",
+      "options": [
+        [
+          "",
+          "Basalt's default"
+        ],
+        [
+          "true",
+          "On"
+        ],
+        [
+          "false",
+          "Off"
+        ]
+      ],
+      "as": "bool",
+      "where": "engine",
+      "name": "vram-elastic",
+      "common": false
+    },
+    {
+      "key": "vram_segment",
+      "group": "Graphics cards",
+      "label": "Size of a lendable piece (MiB)",
+      "help": "Flash-Next engine only. The piece size when graphics memory can be lent, at least 64. Basalt's default is 512.",
+      "type": "number",
+      "optional": true,
+      "default": null,
+      "min": 64,
+      "max": 65536,
+      "step": 64,
+      "where": "engine",
+      "name": "vram-segment-mib",
+      "common": false
+    },
+    {
+      "key": "vision_exe",
+      "group": "Pictures and video",
+      "label": "Picture reader program",
+      "help": "The program that reads pictures when \"Pictures\" is on the processor or a card's number. Basalt's default is basalt-vision beside the engine.",
+      "type": "text",
+      "default": "",
+      "placeholder": "Basalt's default",
+      "wide": true,
+      "where": "model",
+      "name": "vision-exe",
+      "common": false
+    },
+    {
+      "key": "media_cache",
+      "group": "Pictures and video",
+      "label": "Remember pictures already read",
+      "help": "With pictures on (dynamic): a picture seen before is not read again, where the engine can do that. Basalt's default is off.",
+      "type": "choice",
+      "default": "",
+      "options": [
+        [
+          "",
+          "Basalt's default"
+        ],
+        [
+          "true",
+          "On"
+        ],
+        [
+          "false",
+          "Off"
+        ]
+      ],
+      "as": "bool",
+      "where": "model",
+      "name": "media-cache",
+      "common": false
+    },
+    {
+      "key": "video_max_tokens",
+      "group": "Pictures and video",
+      "label": "Most tokens for one video",
+      "help": "64 to 262144, over all frames of a video. Video needs pictures on and FFmpeg on the computer. Basalt's default is the model's own budget, else 8192.",
+      "type": "number",
+      "optional": true,
+      "default": null,
+      "min": 64,
+      "max": 262144,
+      "step": 64,
+      "where": "model",
+      "name": "video-max-tokens",
+      "common": false
+    },
+    {
+      "key": "image_url_host",
+      "group": "Pictures and video",
+      "label": "Web addresses pictures may come from",
+      "help": "Other computers may send picture links on these hosts (HOST or HOST:PORT). Several: separate them with commas. Basalt's default allows none.",
+      "type": "text",
+      "default": "",
+      "placeholder": "none",
+      "wide": true,
+      "as": "list",
+      "where": "server",
+      "name": "image-url-host",
+      "common": false
+    },
+    {
+      "key": "image_dir",
+      "group": "Pictures and video",
+      "label": "Folders pictures may come from",
+      "help": "Other computers may name picture files under these folders. Several: separate them with commas. Basalt's default allows none.",
+      "type": "text",
+      "default": "",
+      "placeholder": "none",
+      "wide": true,
+      "as": "list",
+      "where": "server",
+      "name": "image-dir",
+      "common": false
+    },
+    {
+      "key": "image_remote_only",
+      "group": "Pictures and video",
+      "label": "Treat this computer like any other for pictures",
+      "help": "On: requests from this computer get the same limits on picture sources as requests from elsewhere. Basalt's default is off.",
+      "type": "choice",
+      "default": "",
+      "options": [
+        [
+          "",
+          "Basalt's default"
+        ],
+        [
+          "true",
+          "On"
+        ],
+        [
+          "false",
+          "Off"
+        ]
+      ],
+      "as": "bool",
+      "where": "server",
+      "name": "image-remote-only",
+      "common": false
+    },
+    {
+      "key": "host",
+      "group": "Access",
+      "label": "Who can reach it",
+      "help": "This computer only is Basalt's default. My network lets other devices in: use it only with an API-key file (Setup tab). Or type one address of this computer.",
+      "type": "choice",
+      "default": "",
+      "options": [
+        [
+          "",
+          "Basalt's default"
+        ],
+        [
+          "127.0.0.1",
+          "This computer only"
+        ],
+        [
+          "0.0.0.0",
+          "My network"
+        ]
+      ],
+      "editable": true,
+      "where": "server",
+      "name": "host"
+    },
+    {
+      "key": "port",
+      "group": "Access",
+      "label": "Port",
+      "help": "The number at the end of the server's address. Basalt's default is 8080. Programs that use the old port must be changed too.",
+      "type": "number",
+      "optional": true,
+      "default": null,
+      "min": 1,
+      "max": 65535,
+      "step": 1,
+      "where": "server",
+      "name": "port"
+    },
+    {
+      "key": "allowed_host",
+      "group": "Access",
+      "label": "Other names the server answers to",
+      "help": "Host names that requests may use for this server. * turns the check off. Several: separate them with commas.",
+      "type": "text",
+      "default": "",
+      "placeholder": "none",
+      "wide": true,
+      "as": "list",
+      "where": "server",
+      "name": "allowed-host",
+      "common": false
+    },
+    {
+      "key": "cors_origin",
+      "group": "Access",
+      "label": "Web pages that may call it",
+      "help": "Web pages from these origins may call the API from a browser. Several: separate them with commas.",
+      "type": "text",
+      "default": "",
+      "placeholder": "none",
+      "wide": true,
+      "as": "list",
+      "where": "server",
+      "name": "cors-origin",
+      "common": false
+    },
+    {
+      "key": "session_headers",
+      "group": "Access",
+      "label": "Headers that name a conversation",
+      "help": "HTTP header names, separated by commas, read first for a request's conversation id, before Basalt's built-in ones.",
+      "type": "text",
+      "default": "",
+      "placeholder": "none",
+      "wide": true,
+      "where": "server",
+      "name": "session-headers",
+      "common": false
+    },
+    {
+      "key": "max_payload",
+      "group": "Access",
+      "label": "Largest request (MiB)",
+      "help": "A bigger request is refused (413). Basalt's default is 256.",
+      "type": "number",
+      "optional": true,
+      "default": null,
+      "min": 1,
+      "max": 65536,
+      "step": 16,
+      "where": "server",
+      "name": "max-payload-mib",
+      "common": false
+    },
+    {
+      "key": "health_loading",
+      "group": "Access",
+      "label": "Health answer while loading",
+      "help": "What GET /health answers while a model loads: 200 (Basalt's default, with loaded false) or 503, for a proxy that takes any 200 as ready. The launcher reads both.",
+      "type": "choice",
+      "default": "",
+      "options": [
+        [
+          "",
+          "Basalt's default"
+        ],
+        [
+          "200",
+          "200"
+        ],
+        [
+          "503",
+          "503"
+        ]
+      ],
+      "where": "server",
+      "name": "health-loading",
+      "common": false
+    },
+    {
+      "key": "open",
+      "group": "Access",
+      "label": "Open the web page when ready",
+      "help": "On: Basalt opens its page in the browser once the model is ready. Basalt's default is off.",
+      "type": "choice",
+      "default": "",
+      "options": [
+        [
+          "",
+          "Basalt's default"
+        ],
+        [
+          "true",
+          "On"
+        ],
+        [
+          "false",
+          "Off"
+        ]
+      ],
+      "as": "bool",
+      "where": "server",
+      "name": "open",
+      "common": false
+    },
+    {
+      "key": "prefill",
+      "group": "Reading the prompt",
+      "label": "Prompt chunk size",
+      "help": "Flash-Next engine only. How many prompt tokens are read in one go: auto (Basalt's default), auto:8192, auto:16384, auto:32768, or a number of tokens.",
+      "type": "text",
+      "default": "",
+      "placeholder": "auto",
+      "as": "auto",
+      "where": "engine",
+      "name": "prefill",
+      "common": false
+    },
+    {
+      "key": "prefill_cpu_share",
+      "group": "Reading the prompt",
+      "label": "Processor's share of prompt reading",
+      "help": "Flash-Next engine only. 0 to 1: the share of streamed prompt experts the processor computes. Basalt's default is 0.6.",
+      "type": "text",
+      "default": "",
+      "placeholder": "Basalt's default",
+      "as": "number",
+      "where": "engine",
+      "name": "prefill-cpu-share",
+      "common": false
+    },
+    {
+      "key": "short_read",
+      "group": "Reading the prompt",
+      "label": "Short new text read like an answer (tokens)",
+      "help": "Flash-Next engine only. A new part of at most this many tokens is read through the answer path. Basalt's default is 64; 0 is off.",
+      "type": "number",
+      "optional": true,
+      "default": null,
+      "min": 0,
+      "max": 1048576,
+      "step": 8,
+      "where": "engine",
+      "name": "short-read",
+      "common": false
+    },
+    {
+      "key": "no_prompt_skip",
+      "group": "Reading the prompt",
+      "label": "Read every row through every layer",
+      "help": "DeepSeek only. Slower, the same result. Basalt's default is off.",
+      "type": "choice",
+      "default": "",
+      "options": [
+        [
+          "",
+          "Basalt's default"
+        ],
+        [
+          "true",
+          "On"
+        ],
+        [
+          "false",
+          "Off"
+        ]
+      ],
+      "as": "bool",
+      "where": "engine",
+      "name": "no-prompt-skip",
+      "common": false
+    },
+    {
+      "key": "spec",
+      "group": "Drafting",
+      "label": "Words guessed ahead",
+      "help": "The most tokens one draft checks at a time. 0 or 1 turns drafting off. Basalt's default depends on the model (8 with MTP).",
+      "type": "number",
+      "optional": true,
+      "default": null,
+      "min": 0,
+      "max": 64,
+      "step": 1,
+      "where": "engine",
+      "name": "spec",
+      "common": false
+    },
+    {
+      "key": "draft_vocab",
+      "group": "Drafting",
+      "label": "Word list of the drafter",
+      "help": "Inkling 2 Mini only: the file of tokens the DFlash 2 drafter may guess, or none for all tokens. Basalt's default is the list that comes with it.",
+      "type": "text",
+      "default": "",
+      "placeholder": "Basalt's default",
+      "wide": true,
+      "where": "engine",
+      "name": "draft-vocab",
+      "common": false
+    },
+    {
+      "key": "draft_experts",
+      "group": "Drafting",
+      "label": "Experts per drafter stage",
+      "help": "DeepSeek only: 32 (Basalt's default), 64, 96 or 128; 0 means all 128.",
+      "type": "choice",
+      "default": "",
+      "options": [
+        [
+          "",
+          "Basalt's default"
+        ],
+        [
+          "0",
+          "0"
+        ],
+        [
+          "32",
+          "32"
+        ],
+        [
+          "64",
+          "64"
+        ],
+        [
+          "96",
+          "96"
+        ],
+        [
+          "128",
+          "128"
+        ]
+      ],
+      "as": "int",
+      "where": "engine",
+      "name": "draft-experts",
+      "common": false
+    },
+    {
+      "key": "suffix_draft",
+      "group": "Drafting",
+      "label": "Draft from earlier text (tokens)",
+      "help": "Flash-Next engine and Qwen3.8-27B: fills a draft from an earlier repeat of at least this many tokens. Basalt's default is 3; 0 uses the drafter only.",
+      "type": "number",
+      "optional": true,
+      "default": null,
+      "min": 0,
+      "max": 1024,
+      "step": 1,
+      "where": "engine",
+      "name": "suffix-draft",
+      "common": false
+    },
+    {
+      "key": "mtp_max_t",
+      "group": "Drafting",
+      "label": "Longest MTP draft",
+      "help": "Flash-Next engine only. Caps the MTP drafter's own drafts. Basalt's default 0 means the same as \"Words guessed ahead\".",
+      "type": "number",
+      "optional": true,
+      "default": null,
+      "min": 0,
+      "max": 64,
+      "step": 1,
+      "where": "engine",
+      "name": "mtp-max-t",
+      "common": false
+    },
+    {
+      "key": "mtp_window",
+      "group": "Drafting",
+      "label": "MTP looks back (cells)",
+      "help": "Qwen3.8-Flash-Next and Qwen4-35B-A3B: the MTP drafter looks at the last this many cells. Basalt's default is 32768; 0 means all.",
+      "type": "number",
+      "optional": true,
+      "default": null,
+      "min": 0,
+      "max": 16777216,
+      "step": 1024,
+      "where": "engine",
+      "name": "mtp-window",
+      "common": false
+    },
+    {
+      "key": "relaxed_drafting",
+      "group": "Drafting",
+      "label": "Relaxed drafting (changes answers)",
+      "help": "Flash-Next engine only. Keeps a draft the model gives at least this chance: true, or a number from 0 to 1. Exact answers, JSON and tool calls stay exact. Basalt's default is off.",
+      "type": "text",
+      "default": "",
+      "placeholder": "off",
+      "as": "auto",
+      "where": "engine",
+      "name": "relaxed-drafting",
+      "common": false
+    },
+    {
+      "key": "route_tail_skip",
+      "group": "Drafting",
+      "label": "Skip rarely chosen experts (changes answers)",
+      "help": "Flash-Next engine only. Skips experts no card holds when they rank low: true, or a rank from 1 to 9. Basalt's default is off.",
+      "type": "text",
+      "default": "",
+      "placeholder": "off",
+      "as": "auto",
+      "where": "engine",
+      "name": "route-tail-skip",
+      "common": false
+    },
+    {
+      "key": "route_prior",
+      "group": "Drafting",
+      "label": "Prefer experts on the card (changes answers)",
+      "help": "Flash-Next engine only. Raises the chance of experts a card holds: true, or a number from 0 to 16. Basalt's default is off.",
+      "type": "text",
+      "default": "",
+      "placeholder": "off",
+      "as": "auto",
+      "where": "engine",
+      "name": "route-prior",
+      "common": false
+    },
+    {
+      "key": "expert_profile",
+      "group": "Which experts sit on the card",
+      "label": "Expert profile file",
+      "help": "The file that says which experts start in graphics memory. Basalt's default is the profile that comes with the model's kind.",
+      "type": "text",
+      "default": "",
+      "placeholder": "Basalt's default",
+      "wide": true,
+      "where": "engine",
+      "name": "expert-profile",
+      "common": false
+    },
+    {
+      "key": "expert_profile_save",
+      "group": "Which experts sit on the card",
+      "label": "Save what was learned to",
+      "help": "Flash-Next engine only. A file the learned placement is saved to, at the end and from time to time; a start places from it. Basalt's default is off.",
+      "type": "text",
+      "default": "",
+      "placeholder": "Basalt's default",
+      "wide": true,
+      "where": "engine",
+      "name": "expert-profile-save",
+      "common": false
+    },
+    {
+      "key": "expert_profile_save_every",
+      "group": "Which experts sit on the card",
+      "label": "Save every (minutes)",
+      "help": "Flash-Next engine only. Basalt's default is 10; 0 saves only at the end.",
+      "type": "number",
+      "optional": true,
+      "default": null,
+      "min": 0,
+      "max": 10080,
+      "step": 1,
+      "where": "engine",
+      "name": "expert-profile-save-every",
+      "common": false
+    },
+    {
+      "key": "adapt_every",
+      "group": "Which experts sit on the card",
+      "label": "Re-choose experts every (windows)",
+      "help": "Flash-Next engine only. How often Basalt re-chooses which experts sit on the card. Basalt's default is 1 (4 with cards in split mode); 0 is off.",
+      "type": "number",
+      "optional": true,
+      "default": null,
+      "min": 0,
+      "max": 1000000,
+      "step": 1,
+      "where": "engine",
+      "name": "adapt-every",
+      "common": false
+    },
+    {
+      "key": "adapt_swaps",
+      "group": "Which experts sit on the card",
+      "label": "Most experts moved per round",
+      "help": "Flash-Next engine only. Onto the main card. Basalt's default is 96; 0 is off.",
+      "type": "number",
+      "optional": true,
+      "default": null,
+      "min": 0,
+      "max": 1000000,
+      "step": 8,
+      "where": "engine",
+      "name": "adapt-swaps",
+      "common": false
+    },
+    {
+      "key": "peer_adapt_swaps",
+      "group": "Which experts sit on the card",
+      "label": "Most experts moved per round, helper card",
+      "help": "Flash-Next engine only. Basalt's default is the same as for the main card.",
+      "type": "number",
+      "optional": true,
+      "default": null,
+      "min": 0,
+      "max": 1000000,
+      "step": 8,
+      "where": "engine",
+      "name": "peer-adapt-swaps",
+      "common": false
+    },
+    {
+      "key": "adapt_decay",
+      "group": "Which experts sit on the card",
+      "label": "How fast old use is forgotten",
+      "help": "Flash-Next engine only. A factor applied to the use counts after each round. Basalt's default is 0.85 (0.7 with cards in split mode).",
+      "type": "text",
+      "default": "",
+      "placeholder": "Basalt's default",
+      "as": "number",
+      "where": "engine",
+      "name": "adapt-decay",
+      "common": false
+    },
+    {
+      "key": "rope_scaling",
+      "group": "Past the trained context (RoPE)",
+      "label": "Way of stretching",
+      "help": "Flash-Next engine and Qwen3.8-27B. Stretches positions past the trained length. It changes every answer, short ones too. Basalt's default is the model's own, else none.",
+      "type": "choice",
+      "default": "",
+      "options": [
+        [
+          "",
+          "Basalt's default"
+        ],
+        [
+          "none",
+          "none"
+        ],
+        [
+          "linear",
+          "linear"
+        ],
+        [
+          "yarn",
+          "yarn"
+        ]
+      ],
+      "where": "engine",
+      "name": "rope-scaling",
+      "common": false
+    },
+    {
+      "key": "rope_scale",
+      "group": "Past the trained context (RoPE)",
+      "label": "Stretch factor",
+      "help": "Flash-Next engine and Qwen3.8-27B. The factor for linear and yarn. Basalt's default is the model's own, else 1.",
+      "type": "text",
+      "default": "",
+      "placeholder": "Basalt's default",
+      "as": "number",
+      "where": "engine",
+      "name": "rope-scale",
+      "common": false
+    },
+    {
+      "key": "rope_freq_base",
+      "group": "Past the trained context (RoPE)",
+      "label": "RoPE frequency base",
+      "help": "Flash-Next engine and Qwen3.8-27B. Leave empty unless you know the value. Basalt's default 0 means the model's own.",
+      "type": "text",
+      "default": "",
+      "placeholder": "Basalt's default",
+      "as": "number",
+      "where": "engine",
+      "name": "rope-freq-base",
+      "common": false
+    },
+    {
+      "key": "rope_freq_scale",
+      "group": "Past the trained context (RoPE)",
+      "label": "RoPE frequency scale",
+      "help": "Flash-Next engine and Qwen3.8-27B. Leave empty unless you know the value. Basalt's default 0 means the model's own.",
+      "type": "text",
+      "default": "",
+      "placeholder": "Basalt's default",
+      "as": "number",
+      "where": "engine",
+      "name": "rope-freq-scale",
+      "common": false
+    },
+    {
+      "key": "yarn_orig_ctx",
+      "group": "Past the trained context (RoPE)",
+      "label": "YaRN: trained context",
+      "help": "Flash-Next engine and Qwen3.8-27B. Basalt's default 0 means the model's 262144.",
+      "type": "text",
+      "default": "",
+      "placeholder": "Basalt's default",
+      "as": "number",
+      "where": "engine",
+      "name": "yarn-orig-ctx",
+      "common": false
+    },
+    {
+      "key": "yarn_ext_factor",
+      "group": "Past the trained context (RoPE)",
+      "label": "YaRN: extrapolation factor",
+      "help": "Flash-Next engine and Qwen3.8-27B. Basalt's default picks it by itself.",
+      "type": "text",
+      "default": "",
+      "placeholder": "Basalt's default",
+      "as": "number",
+      "where": "engine",
+      "name": "yarn-ext-factor",
+      "common": false
+    },
+    {
+      "key": "yarn_attn_factor",
+      "group": "Past the trained context (RoPE)",
+      "label": "YaRN: attention factor",
+      "help": "Flash-Next engine and Qwen3.8-27B. Basalt's default is 1.",
+      "type": "text",
+      "default": "",
+      "placeholder": "Basalt's default",
+      "as": "number",
+      "where": "engine",
+      "name": "yarn-attn-factor",
+      "common": false
+    },
+    {
+      "key": "yarn_beta_fast",
+      "group": "Past the trained context (RoPE)",
+      "label": "YaRN: beta fast",
+      "help": "Flash-Next engine and Qwen3.8-27B. Basalt's default is 32.",
+      "type": "text",
+      "default": "",
+      "placeholder": "Basalt's default",
+      "as": "number",
+      "where": "engine",
+      "name": "yarn-beta-fast",
+      "common": false
+    },
+    {
+      "key": "yarn_beta_slow",
+      "group": "Past the trained context (RoPE)",
+      "label": "YaRN: beta slow",
+      "help": "Flash-Next engine and Qwen3.8-27B. Basalt's default is 1.",
+      "type": "text",
+      "default": "",
+      "placeholder": "Basalt's default",
+      "as": "number",
+      "where": "engine",
+      "name": "yarn-beta-slow",
+      "common": false
+    },
+    {
+      "key": "control_vector",
+      "group": "Control vectors",
+      "label": "Vector file",
+      "help": "Flash-Next engine only. A control vector applied at strength 1. Basalt's default is none.",
+      "type": "text",
+      "default": "",
+      "placeholder": "Basalt's default",
+      "wide": true,
+      "where": "engine",
+      "name": "control-vector",
+      "common": false
+    },
+    {
+      "key": "control_vector_scaled",
+      "group": "Control vectors",
+      "label": "Vector files with strengths",
+      "help": "Flash-Next engine only. FILE:STRENGTH, several separated by commas in one value.",
+      "type": "text",
+      "default": "",
+      "placeholder": "Basalt's default",
+      "wide": true,
+      "where": "engine",
+      "name": "control-vector-scaled",
+      "common": false
+    },
+    {
+      "key": "control_vector_layers",
+      "group": "Control vectors",
+      "label": "Layers, first and last",
+      "help": "Flash-Next engine only. Two numbers separated by a comma, for example 1,20. Basalt's default is layer 1 to the last.",
+      "type": "text",
+      "default": "",
+      "placeholder": "all layers",
+      "as": "list",
+      "where": "engine",
+      "name": "control-vector-layer-range",
+      "items": "number",
+      "count": 2,
+      "common": false
+    },
+    {
+      "key": "cvec_mode",
+      "group": "Control vectors",
+      "label": "How a vector is applied",
+      "help": "Flash-Next engine only. Added (Basalt's default) or projected out.",
+      "type": "choice",
+      "default": "",
+      "options": [
+        [
+          "",
+          "Basalt's default"
+        ],
+        [
+          "add",
+          "Added"
+        ],
+        [
+          "project",
+          "Projected out"
+        ]
+      ],
+      "where": "engine",
+      "name": "cvec-mode",
+      "common": false
+    },
+    {
+      "key": "cvec_dir",
+      "group": "Control vectors",
+      "label": "Direction",
+      "help": "Flash-Next engine only. per-layer (Basalt's default: each layer's own) or single:L (layer L's everywhere).",
+      "type": "text",
+      "default": "",
+      "placeholder": "per-layer",
+      "where": "engine",
+      "name": "cvec-dir",
+      "common": false
+    },
+    {
+      "key": "debug",
+      "group": "Log and totals",
+      "label": "A log line for every request",
+      "help": "On: one log line per request, and the model's raw text. Basalt's default is off.",
+      "type": "choice",
+      "default": "",
+      "options": [
+        [
+          "",
+          "Basalt's default"
+        ],
+        [
+          "true",
+          "On"
+        ],
+        [
+          "false",
+          "Off"
+        ]
+      ],
+      "as": "bool",
+      "where": "server",
+      "name": "debug",
+      "common": false
+    },
+    {
+      "key": "request_lines",
+      "group": "Log and totals",
+      "label": "Request summaries on the output",
+      "help": "On: the summary of each request is also printed. Basalt's default is off.",
+      "type": "choice",
+      "default": "",
+      "options": [
+        [
+          "",
+          "Basalt's default"
+        ],
+        [
+          "true",
+          "On"
+        ],
+        [
+          "false",
+          "Off"
+        ]
+      ],
+      "as": "bool",
+      "where": "server",
+      "name": "request-lines",
+      "common": false
+    },
+    {
+      "key": "totals_file",
+      "group": "Log and totals",
+      "label": "File for the totals",
+      "help": "The file that keeps request and token counts across restarts, or none. Basalt's default is NAME.totals.json beside the config file.",
+      "type": "text",
+      "default": "",
+      "placeholder": "Basalt's default",
+      "wide": true,
+      "where": "server",
+      "name": "totals-file",
+      "common": false
+    },
+    {
+      "key": "cost_in",
+      "group": "Log and totals",
+      "label": "Price of input (USD per million tokens)",
+      "help": "For the dollar figure in the totals. Basalt's default is 0.",
+      "type": "text",
+      "default": "",
+      "placeholder": "Basalt's default",
+      "as": "number",
+      "where": "server",
+      "name": "cost-in",
+      "common": false
+    },
+    {
+      "key": "cost_out",
+      "group": "Log and totals",
+      "label": "Price of output (USD per million tokens)",
+      "help": "For the dollar figure in the totals. Basalt's default is 0.",
+      "type": "text",
+      "default": "",
+      "placeholder": "Basalt's default",
+      "as": "number",
+      "where": "server",
+      "name": "cost-out",
+      "common": false
+    },
+    {
+      "key": "cost_cache_write",
+      "group": "Log and totals",
+      "label": "Price of new input (USD per million tokens)",
+      "help": "Basalt's default is the price of input.",
+      "type": "text",
+      "default": "",
+      "placeholder": "Basalt's default",
+      "as": "number",
+      "where": "server",
+      "name": "cost-cache-write",
+      "common": false
+    },
+    {
+      "key": "cost_cache_hit",
+      "group": "Log and totals",
+      "label": "Price of reused input (USD per million tokens)",
+      "help": "Basalt's default is the price of input.",
+      "type": "text",
+      "default": "",
+      "placeholder": "Basalt's default",
+      "as": "number",
+      "where": "server",
+      "name": "cost-cache-hit",
+      "common": false
+    },
+    {
+      "key": "mock_engine",
+      "group": "Scripted engine (for testing programs)",
+      "label": "Run a scripted engine, no model",
+      "help": "On: Basalt answers from a script and loads no model, for trying out programs. Basalt's default is off.",
+      "type": "choice",
+      "default": "",
+      "options": [
+        [
+          "",
+          "Basalt's default"
+        ],
+        [
+          "true",
+          "On"
+        ],
+        [
+          "false",
+          "Off"
+        ]
+      ],
+      "as": "bool",
+      "where": "server",
+      "name": "mock-engine",
+      "common": false
+    },
+    {
+      "key": "script",
+      "group": "Scripted engine (for testing programs)",
+      "label": "The scripted answers",
+      "help": "The scripted engine's answers in turn, separated by commas; the last one repeats.",
+      "type": "text",
+      "default": "",
+      "placeholder": "a short greeting",
+      "wide": true,
+      "as": "list",
+      "where": "server",
+      "name": "script",
+      "common": false
+    },
+    {
+      "key": "tokenizer",
+      "group": "Scripted engine (for testing programs)",
+      "label": "The scripted engine's tokenizer folder",
+      "help": "Basalt's default is its own pack/full/tokenizer.",
+      "type": "text",
+      "default": "",
+      "placeholder": "Basalt's default",
+      "wide": true,
+      "where": "server",
+      "name": "tokenizer",
+      "common": false
+    }
+  ]
+}

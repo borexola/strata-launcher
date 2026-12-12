@@ -26,7 +26,8 @@ if WINDOWS:
 a = Analysis(
     [os.path.join(SPECPATH, "entry.py")],
     pathex=[os.path.join(ROOT, "src")],
-    datas=[(os.path.join(PKG, "default_options.json"), "strata_launcher"), (os.path.join(PKG, "assets"), os.path.join("strata_launcher", "assets"))],
+    datas=[(os.path.join(PKG, "default_options.json"), "strata_launcher"), (os.path.join(PKG, "basalt_options.json"), "strata_launcher"),
+           (os.path.join(PKG, "assets"), os.path.join("strata_launcher", "assets"))],
     hiddenimports=[],
     excludes=["tkinter", "unittest", "pydoc", "PySide6.QtQml", "PySide6.QtQuick", "PySide6.QtPdf", "PySide6.QtOpenGL", "PySide6.QtDBus" if WINDOWS else "_none_"],
     noarchive=False,

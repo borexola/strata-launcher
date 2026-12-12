@@ -25,16 +25,29 @@ def test_empty_values_add_nothing():
 
 def test_every_setting_becomes_its_flags():
     o = opts()
-    c = cfg_for(o, context="128k", parallel="4", vision="gpu", drafting="mtp", kv="q4_0", reserve=1024, speed="full", tune="quick",
-                gpu="0,1", gpu_roles="0=main,1=helper", access="lan", port=9000)
+    c = cfg_for(o, context="128k", parallel="4", vision="gpu", drafting="mtp", kv="q4_0", reserve=1024, tune="quick",
+                gpu="0,1", access="lan", port=9000, effort="xhigh", split_engine="on", backend="nvidia", listen="192.0.2.5",
+                resident_experts="off", new_key=True, set="prefill=65536  kv-resident=40960", cpu_coexec=4, tier="B")
     c["source"].update(model="iq3_xxs", family="qwen", data_dir="/models")
     flags = command.choice_flags(c, o)
     assert flags[:6] == ["--family", "qwen", "--model", "iq3_xxs", "--data-dir", "/models"]
     for pair in (["--context", "128k"], ["--parallel", "4"], ["--vision", "gpu"], ["--drafting", "mtp"], ["--kv", "q4_0"],
-                 ["--set", "vram-reserve-mib=1024"], ["--speed", "full"], ["--tune", "quick"], ["--gpu", "0,1"],
-                 ["--gpu-roles", "0=main,1=helper"], ["--access", "lan"], ["--port", "9000"]):
+                 ["--set", "vram-reserve-mib=1024"], ["--tune", "quick"], ["--gpu", "0,1"], ["--access", "lan"], ["--port", "9000"],
+                 ["--effort", "xhigh"], ["--split-engine", "on"], ["--backend", "nvidia"], ["--listen", "192.0.2.5"], ["--cpu-coexec", "4"],
+                 ["--tier", "B"]):
         i = flags.index(pair[0], 6) if pair[0] != "--set" else flags.index("--set")
         assert flags[i:i + 2] == pair
+    assert "--no-resident-experts" in flags and "--resident-experts" not in flags and "--new-key" in flags
+    text = " ".join(flags)
+    assert "--set prefill=65536 --set kv-resident=40960" in text          # one --set for each name=value
+    assert "--speed" not in text                                           # Strata 0.2.29 refuses it: the launcher has no such setting
+
+
+def test_roles_in_place_of_a_card_list():
+    o = opts()
+    c = cfg_for(o, gpu_roles="1=main,0=helper")
+    flags = command.choice_flags(c, o)
+    assert flags[flags.index("--gpu-roles") + 1] == "1=main,0=helper" and "--gpu" not in flags
 
 
 def test_a_typed_context_is_passed_as_typed():

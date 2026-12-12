@@ -240,3 +240,28 @@ def test_the_service_a_basalt_runs_in(tmp_path):
     (units / "shell.service").write_text("[Service]\nExecStart=/usr/bin/tmux new -d\n")
     assert serverctl.runs_basalt("basalt.service", ()) and serverctl.runs_basalt("llm.service", (str(units),))
     assert not serverctl.runs_basalt("shell.service", (str(units),)) and not serverctl.runs_basalt("other.service", (str(units),))
+
+
+def test_several_cards_each_keep_their_own_figures():
+    """Basalt lists every card the driver has, numbered as the driver numbers them. The engine's parts stand on the
+    cards it uses; here the main card is card 1 (gpu "1,0,3"), and card 2 is not used at all."""
+    gib = 2**30
+    raw = dict(METRICS, hardware={"gpus": [
+        {"index": 0, "mem_used": 12 * gib, "mem_total": 16 * gib, "h2d_gbps": 11.0, "vram_parts": {"experts": 9 * gib, "kv": None, "other": 3 * gib}},
+        {"index": 1, "mem_used": 28 * gib, "mem_total": 32 * gib, "h2d_gbps": 52.3, "vram_parts": {"experts": 20 * gib, "kv": 2 * gib, "other": 6 * gib}},
+        {"index": 2, "mem_used": 1 * gib, "mem_total": 16 * gib, "h2d_gbps": None, "vram_parts": None},
+        {"index": 3, "mem_used": 6 * gib, "mem_total": 96 * gib, "h2d_gbps": 24.0, "vram_parts": {"experts": 5 * gib, "kv": 0, "other": 1 * gib}}],
+        "ram_parts": {"experts": 7 * gib, "page_cache": 3 * gib, "other": 20 * gib}},
+        hardware_static={"gpus": [{"index": i, "name": name} for i, name in enumerate(("Demo 16GB", "Demo 32GB", "Demo 16GB", "Demo 96GB"))]})
+    out = basalt.normalize(raw, STATUS)
+    eng = out["engine"]
+    assert {i: round(c["model_mib"] / 1024) for i, c in eng["by_card"].items()} == {0: 9, 1: 20, 2: 0, 3: 5}
+    assert eng["by_card"][1]["kv_mib"] == 2 * 1024 and eng["by_card"][0]["kv_mib"] == 0
+    assert eng["expert_cache_mib"] == 34 * 1024 and eng["expert_cache_primary_mib"] == 20 * 1024 and eng["ram_experts_mib"] == 7 * 1024
+    from strata_launcher import metrics
+    sample = {"health": {"status": "ok"}, "metrics": out, "gpus": []}       # no driver reading: the cards are Basalt's own
+    bars = metrics.memory_picture(sample)
+    assert [name for name, _t, _s in bars] == ["Card 0 · Demo 16GB", "Card 1 · Demo 32GB", "Card 2 · Demo 16GB", "Card 3 · Demo 96GB"]
+    model = [next((g for label, g, _k in segs if label == "the model"), 0.0) for _n, _t, segs in bars]
+    assert model == [9.0, 20.0, 0.0, 5.0]
+    assert metrics.model_parts(sample) == "card 0 9.0 + card 1 20.0 + card 3 5.0 + RAM 7.0 GiB"

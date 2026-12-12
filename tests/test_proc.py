@@ -121,3 +121,28 @@ def test_scope_probe_where_no_scope_can_be_made(monkeypatch):
     r = ScopeRunner(set())
     assert proc.scope_head(r) is None and proc.scope_head(r) is None
     assert len(r.asked) == 2
+
+
+# ---------- Windows command files ----------
+def test_a_command_file_is_not_given_what_windows_would_read_as_a_command():
+    """Strata's command on Windows is strata.cmd, which Windows runs through cmd.exe. A word that cmd.exe would read
+    as part of its own language is refused with a sentence, before anything is started."""
+    from strata_launcher.proc import batch_problem
+    cmd = ["C:\\Tools\\strata.cmd", "launch", "--yes", "--model-path"]
+    fine = (["D:\\Models\\demo"], ["D:\\My Models\\demo"], ["D:\\R & D\\demo"], ["--set", "prefill=65536"], ["--gpu-roles", "0=main,1=helper"],
+            ["--listen", "0.0.0.0"], ["--preset-name", "Strata Launcher"], ["D:\\Models(new)\\demo"], [""])
+    for words in fine:
+        assert batch_problem(cmd + words, windows=True) is None, words
+    for words, sign in ((["D:\\R&D\\demo"], "&"), (["a|b"], "|"), (["a>b"], ">"), (["a<b"], "<"), (["a^b"], "^"), (["50%"], "percent"),
+                        (["%PATH%"], "percent"), (["a %b% c"], "percent"), (['say "hi"'], "quote")):
+        why = batch_problem(cmd + words, windows=True)
+        assert why and sign in why and "strata.cmd" in why, words
+    assert batch_problem(["C:\\Tools\\strata.exe", "D:\\R&D\\demo"], windows=True) is None      # a program, not a command file: no cmd.exe
+    assert batch_problem(["/usr/bin/strata", "/data/R&D/demo"], windows=False) is None
+    assert batch_problem(["C:\\Tools\\strata.cmd", "D:\\R&D\\demo"], windows=False) is None
+
+
+def test_popen_refuses_such_a_command_instead_of_running_part_of_it(monkeypatch):
+    monkeypatch.setattr(proc, "batch_problem", lambda cmd, windows=None: "would not arrive as written")
+    with pytest.raises(OSError, match="would not arrive as written"):
+        proc.popen(["anything"])

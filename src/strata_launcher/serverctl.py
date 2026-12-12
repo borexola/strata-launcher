@@ -76,6 +76,28 @@ def basalt_processes(port: int | None) -> list:
     return out
 
 
+def basalt_servers(config) -> list:
+    """This person's Basalt servers that were started with this config file, whatever port they serve on. After the
+    port in the file was changed, the Basalt that still runs is found this way and not by the port."""
+    if not config:
+        return []
+    want = os.path.realpath(os.path.expanduser(str(config)))
+    out = []
+    for p in psutil.process_iter(["cmdline"]):
+        try:
+            words = p.info.get("cmdline") or []
+            value = basalt.flag(words, "--config")
+            text = " ".join(words).lower()
+            if not value or "--serve" in words or ("basalt" not in text and "serve.server" not in text):
+                continue
+            path = value if os.path.isabs(os.path.expanduser(value)) else os.path.join(p.cwd(), value)
+            if os.path.realpath(os.path.expanduser(path)) == want:
+                out.append(p)
+        except (psutil.Error, OSError):
+            continue
+    return out
+
+
 def unit_of(pid: int, proc_root: str = "/proc") -> str:
     """Linux: the systemd user service a program runs in (from its cgroup), or "" when it runs in none."""
     try:
@@ -207,23 +229,44 @@ class BasaltControl:
             if p.poll() is not None:
                 self.launched.remove(p)
 
-    def start(self, cfg: dict, url: str, say=print, restart: bool = False) -> tuple[bool, str]:
+    def unit_active(self, cfg: dict) -> bool:
+        """Whether systemd says Basalt's service runs now (systemctl --user is-active)."""
+        try:
+            _code, out = self.runner.capture(basalt.unit_command(cfg, "is-active"), timeout=10, job="unit-state")
+        except Busy:
+            return False
+        return out.strip().splitlines()[-1:] == ["active"]
+
+    def start(self, cfg: dict, url: str, say=print, restart: bool = False, left: str = "") -> tuple[bool, str]:
+        """Starts Basalt, or restarts it when it runs. `left`: the address where Basalt still serves after its port was
+        changed in its config file. A Basalt that runs with this config is never left running beside a new one: a
+        service that is active is restarted, and a program started by the launcher is ended first."""
         b = cfg.get("basalt") or {}
         log = basalt.default_log(cfg)
         if b.get("how") == "systemd":
-            unit, verb = b.get("unit", "").strip(), "restart" if restart else "start"
+            unit = b.get("unit", "").strip()
+            if not restart and self.unit_active(cfg):
+                say(f"{unit} runs already, so it is restarted: Basalt reads its config file when it starts.")
+                restart = True
+            verb = "restart" if restart else "start"
             code = self.runner.stream(basalt.unit_command(cfg, verb), say, job="launch", timeout=120)
             if code != 0:
                 return False, (f"systemd did not {verb} {unit}. Its answer is in the Log tab; "
                                f"systemctl --user status {unit} says more.")
             return self.wait_ready(cfg, url, say, None, log)
-        if restart:
-            ok, message = self.stop(cfg, url, say)
+        if restart or left:
+            ok, message = self.stop(cfg, left or url, say)
             if not ok:
                 return False, message
         cmd = basalt.direct_command(cfg)
         if not cmd:
             return False, basalt.problem(cfg) or "Basalt's command is not chosen yet."
+        if not b.get("command", "").strip():                 # the launcher's own command: the config file names the Basalt to look for
+            still = basalt_servers(b.get("config"))
+            if still:
+                say(f"A Basalt started with this config file still runs (program {', '.join(str(p.pid) for p in still)}), "
+                    "on another port than the file says now. It is stopped first.")
+                end_processes(still)
         if cfg.get("own_scope", True):
             cmd = own_scope(cmd, runner=self.runner)
         where = Path(b["config"]).expanduser().parent if b.get("config") else (Path(b["folder"]).expanduser() if b.get("folder") else None)
@@ -295,7 +338,13 @@ class BasaltControl:
                                    "may have started it). Stop it the way it was started.")
                 return True, "Basalt is not running."
             say(f"Stopping Basalt (program {', '.join(str(p.pid) for p in found)}) …")
+            if os.name == "nt":                              # psutil: on Windows "terminate" ends a program at once, there is no polite signal
+                say("Windows gives a program without a window no polite stop signal, so Basalt is ended at once, without its own closing steps.")
             end_processes(found)
+            if not b.get("command", "").strip():             # on Windows `basalt serve` runs the server as a child: the parent must not stay behind
+                left = [p for p in basalt_servers(b.get("config")) if p.is_running()]
+                if left:
+                    end_processes(left, wait=10)
         for _ in range(60):                                  # the port is free once the server has let go of it
             if holder(url, timeout=0.5) != "basalt":
                 break

@@ -20,6 +20,8 @@ The pictures use a stand-in for Strata. Every name and number in them is made up
 ## What it does
 
 - **Settings** with **Save**, **Start** and **Stop**. Each setting is one `strata launch` flag, explained in a sentence.
+  Every setting `strata launch` has is there. The ones most people change show first; **Show every setting** shows
+  the rest, and **Find a setting** finds one by a word or by Strata's own flag.
 - **Performance**, once a second: what the model is doing and how fast, each answer's speed, where the memory goes.
 - **Log**: Strata's messages in plain words and in colour. API keys are never shown.
 - **Setup**: where Strata is, which model or saved preset to start, and the exact command Start runs.
@@ -87,16 +89,42 @@ The launcher can look after a Basalt server instead. Strata stays the default; n
 3. Press **Save**, then **Start**. Start waits until Basalt has loaded its model and shows how far it is.
 
 **Start**, **Restart** and **Stop** then act on Basalt: `systemctl --user start|restart|stop` for a service; for a
-command, Stop ends the Basalt program that serves on the port. Basalt's port comes from its config file. Its
-figures fill the Performance tab, and its messages the Log tab. The launcher reads Basalt's API key from the key
+command, Stop ends the Basalt program that serves on the port. Basalt's port comes from its config file. A service
+that already runs is restarted by Start, and a Basalt that still serves on an old port is stopped first, so a start
+never leaves two Basalts running. Its figures fill the Performance tab, and its messages the Log tab. The launcher reads Basalt's API key from the key
 file for that, and for **Copy API key**; the key is never shown or written to a log.
 
 The window always says which server answers on the port. When it is not the one the launcher is set to, Start and
 Stop leave it alone and say so: Strata is not started while Basalt holds the port, and Basalt not while Strata does.
 To switch, stop the one that runs, choose the other under **Server**, and press Start.
 
-The Settings tab is for Strata's start, so it is greyed out while Basalt is chosen: Basalt takes its settings from
-its config file. The launcher does not contain Basalt; it runs the Basalt you installed.
+### Basalt's settings
+
+While Basalt is chosen, the **Settings** tab shows Basalt's settings: the model file and its name, context size,
+requests at the same time, pictures, memory, parked conversations, thinking, sleep, graphics cards, access and port
+first, and with **Show every setting** every setting in Basalt's guide. **Find a setting** finds one by a word or by
+Basalt's own name for it. A setting that has no field of its own (an engine flag for diagnosis, say) goes into
+**Other settings** as `name = value`.
+Basalt keeps its settings in its config file, so that file is where they live:
+
+- The tab shows what the file says. A file changed in an editor is followed by itself; **Read the file again** drops
+  changes you have not saved.
+- **Save** writes only the settings you changed into the file. Everything else in the file stays as it is. A copy
+  of the file as it was is kept beside it (`NAME.before-launcher-DATE-TIME`, the newest five). A setting put on
+  **Basalt's default** is taken out of the file, so Basalt decides.
+- Basalt reads the file when it starts. **Restart with these settings** saves and restarts in one press. After a
+  Save alone, the tab says that Basalt still runs with the settings it started with.
+- A value the file cannot hold stops the Save and the start, and the Log tab says which. A file with `//` comments
+  is shown but never rewritten, because a rewrite would lose the comments.
+- **Graphics cards:** Basalt refuses to start with card settings that do not fit together (two cards and no word on
+  what they do together, a share for one card, a card number the PC does not have). The launcher knows these rules,
+  says which one is broken and does not save such a change.
+- **Put the file back as it was** undoes the launcher's last write, for when Basalt does not start with it.
+- A config that names several models: choose the model at the top of the tab; each has its own settings.
+- An API key is never put into the config file from here and never shown; Basalt takes it from its key file.
+
+Which settings the tab shows is a list you can change: see [docs/CUSTOMIZE.md](docs/CUSTOMIZE.md).
+The launcher does not contain Basalt; it runs the Basalt you installed.
 
 ## Update and uninstall
 

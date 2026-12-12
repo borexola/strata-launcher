@@ -1,0 +1,70 @@
+# The flags of `strata launch` in Strata 0.2.29 (its launch parser). Names only, one on each line.
+# A name with a * is one Strata keeps only to answer an old command with a refusal.
+--preset
+--model
+--family
+--dsv41-package *
+--model-path
+--custom-label
+--engine-path
+--pack-path
+--expert-vram
+--resident-experts
+--dfly-model
+--draft-tokens
+--data-dir
+--move-data
+--context
+--kv
+--vision
+--parallel
+--mtp
+--drafting
+--draft
+--draft-vocab
+--split-engine
+--thinking
+--effort
+--loop
+--ple
+--tier
+--vram-budget-gib
+--ram-budget-gib
+--turbo-ssd
+--expert-skip
+--cpu-coexec
+--speed *
+--full-quality *
+--gpu
+--backend
+--gpu-roles
+--tune
+--tune-allow-small
+--dspark *
+--turbo
+--turbo-max
+--fast-kernels
+--deterministic
+--set
+--pool-cores
+--access
+--listen
+--port
+--api-key
+--api-key-env
+--new-key
+--no-api-key
+--save-preset
+--retune
+--restart
+--no-tui
+--open
+--yes
+--plan
+--feed
+--output
+--list-presets
+--delete-preset
+--status
+--stop
+--show-key

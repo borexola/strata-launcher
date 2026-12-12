@@ -355,8 +355,8 @@ def test_the_tiles_stay_in_one_row_whatever_they_say(basalt_file):
             tile.set(word, "1 of 2 slots busy")
             pump(lambda: False, 0.2)
             assert grid.now == 4, word
+        # Read back at once, with no events in between: the window's once-a-second refresh would set the tile again
         tile.set("Writing a tool call about a very long subject indeed", "")
-        pump(lambda: False, 0.2)
         assert tile.full.startswith("Writing") and tile.value.text().endswith("…") and tile.value.toolTip() == tile.full
         tile.set("Idle", "")
         assert tile.value.text() == "Idle" and tile.value.toolTip() == ""

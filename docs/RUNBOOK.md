@@ -194,6 +194,29 @@ is using without asking first.
 
 Newest first. One entry per piece of work: what changed, how it was checked, what was not checked.
 
+### 2026-12-11: all checks of pull request 3 pass
+
+The two commits after the first run were checked like the first push (tests on an export, lint, no keys or personal
+details) and pushed. The second run of the checks, at the commit "Windows checks: two tests said Linux ...":
+
+- Tests on Windows, Python 3.10 and 3.13: pass, 220 passed and 21 skipped on both. The four Basalt window tests
+  opened for every system ran there for the first time and passed, the one about a new port that must not leave two
+  Basalts included. So did the start and stop of Basalt by command through the real window.
+- Tests on Linux, Python 3.10 and 3.13: pass.
+- Windows installer (WiX): pass. It builds the installer, installs it, runs the installed program's self-test,
+  upgrades to a second build and uninstalls.
+- Linux download: pass, and the packaged program passes its self-test.
+
+The pull request is open and can be merged; it is not merged.
+
+Still not verified, by anyone or anything:
+
+- Nothing was run by hand on a Windows PC with a real Basalt or Strata. The checks use the stand-ins.
+- Nothing was run on a PC with two or more real graphics cards.
+- Save, Start, Restart and Stop were not pressed against a real server.
+- The 21 tests skipped on Windows: 15 need a systemd service, 2 a POSIX signal or process tree, 4 are about Linux
+  things (a systemd unit's fields, file modes, the autostart folder).
+
 ### 2026-12-11: first Windows checks of pull request 3, and an install on one PC
 
 **The checks** (GitHub Actions, at the commit "After the second review: ..."): the tests passed on Linux (Python 3.10

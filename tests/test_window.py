@@ -206,6 +206,18 @@ def test_an_update_shows_on_the_app_tab(window):
     assert "No answer." in window.update_label.text()
 
 
+def test_the_top_says_when_the_last_answer_ended(window):
+    import time
+
+    from strata_launcher.ui.window import clock_text
+    last = {"tps": 100.0, "out": 300, "ended": time.time() - 65}
+    window.refresh_idle_speed({"last": last, "avg": 90.0})
+    assert window.speed_small.text() == f"last answer at {clock_text(last['ended'])} · average 90.0"
+    window.refresh_idle_speed({"last": dict(last, ended=None), "avg": 90.0})      # not known: no time is made up
+    assert window.speed_small.text() == "last answer · average 90.0"
+    assert len(clock_text(time.time())) == 8 and clock_text(time.time() - 3 * 86400).count("-") == 2
+
+
 def test_first_run_without_strata_opens_on_setup(fake_env, monkeypatch):
     from strata_launcher import strata
     from strata_launcher.ui import app as ui_app

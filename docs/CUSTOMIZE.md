@@ -1,8 +1,12 @@
 # Make Strata Launcher yours
 
+The launcher looks after Strata or Basalt, and each has a settings list of its own. The first two sections are
+about Strata's; [Basalt's settings list](#basalts-settings-list) comes after them.
+
 ## Extra flags
 
-On the **Setup** tab, **Extra flags** takes any other `strata launch` flags. They are added to every start. Example:
+With Strata chosen, **Extra flags** on the **Setup** tab takes any other `strata launch` flags. They are added to
+every start. Example:
 
 ```
 --set resident-experts=on
@@ -10,7 +14,7 @@ On the **Setup** tab, **Extra flags** takes any other `strata launch` flags. The
 
 ## Your own settings list
 
-The settings the window shows are data, not code. The built-in list is
+The settings the window shows are data, not code. The built-in list for Strata is
 [`default_options.json`](../src/strata_launcher/default_options.json). To change it, press **Change the settings list…**
 on the **App** tab. That opens your own `options.json` in your settings folder. Close the launcher and open it again
 after you change the file.

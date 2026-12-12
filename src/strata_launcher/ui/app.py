@@ -142,7 +142,8 @@ def first_run_question(win: MainWindow):
     box.setIcon(QMessageBox.Question)
     box.setText("Where is Strata?")
     box.setInformativeText("The launcher did not find Strata on this computer. Choose the folder where Strata's Terminal is installed.\n\n"
-                           f"If you do not have Strata yet, install it first: {STRATA_URL}")
+                           f"If you do not have Strata yet, install it first: {STRATA_URL}\n\n"
+                           "If you use Basalt and not Strata, press Later and choose Basalt on the Setup tab, under Server.")
     choose = box.addButton("Choose folder…", QMessageBox.AcceptRole)
     box.addButton("Later", QMessageBox.RejectRole)
     box.exec()

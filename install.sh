@@ -81,14 +81,14 @@ cat > "$DESKTOP" <<EOF
 Type=Application
 Name=Strata Launcher
 GenericName=Local AI server
-Comment=Set up, start, stop and watch a Strata server
+Comment=Set up, start, stop and watch a Strata or Basalt server
 Exec="$RUN"
 Icon=$ICON
 Terminal=false
 StartupNotify=true
 StartupWMClass=strata-launcher
 Categories=Utility;
-Keywords=AI;LLM;Strata;
+Keywords=AI;LLM;Strata;Basalt;
 EOF
 command -v update-desktop-database >/dev/null 2>&1 && update-desktop-database "$(dirname "$DESKTOP")" 2>/dev/null || true
 

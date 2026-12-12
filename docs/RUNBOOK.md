@@ -194,6 +194,29 @@ is using without asking first.
 
 Newest first. One entry per piece of work: what changed, how it was checked, what was not checked.
 
+### 2026-12-11: the repo says it is for both servers (branch `describe-both-servers`, not merged)
+
+Pull request 3 was merged into `main` by the owner. After it the texts that describe the launcher still said
+"a Strata server", with Basalt as an extra. They now say Strata or Basalt. Wording only: the program does what it
+did.
+
+- `README.md`: the opening, the "Unofficial" paragraph, the picture caption, "What it does", Install, the two
+  first-start sections (Strata, Basalt), Limits and the credits. The link to Basalt's project is the address
+  Basalt's own README gives.
+- Short descriptions: `pyproject.toml`, the menu entry of `install.sh`, the installer and Start-menu texts of
+  `packaging/windows/Package.wxs`, `--help`, the package's docstring, the comment of `uninstall.sh`.
+- In the window: the About card on the App tab names and links both servers. The first-start question "Where is
+  Strata?" now also says what to do with Basalt and no Strata (press Later, choose Basalt on the Setup tab).
+- `docs/CUSTOMIZE.md` and `docs/DEVELOPMENT.md` say at the top that there are two servers; the try-out commands
+  cover the stand-in Basalt too.
+- The repo's About line on GitHub (description and topics) was set by the owner's side at the same time.
+
+Checked on Linux: 241 tests pass, lint clean, the test run left a stand-in home unchanged. The About card and the
+first-start question were drawn without a screen and looked at. No test reads these texts.
+
+Not checked: the installer and Start-menu texts on Windows (the checks build the installer; nobody reads the
+texts there). The README's pictures still show the window with Strata chosen; there is no picture with Basalt yet.
+
 ### 2026-12-11: all checks of pull request 3 pass
 
 The two commits after the first run were checked like the first push (tests on an export, lint, no keys or personal
@@ -207,7 +230,7 @@ details) and pushed. The second run of the checks, at the commit "Windows checks
   upgrades to a second build and uninstalls.
 - Linux download: pass, and the packaged program passes its self-test.
 
-The pull request is open and can be merged; it is not merged.
+The pull request was open and could be merged when this was written; the owner merged it afterwards (entry above).
 
 Still not verified, by anyone or anything:
 

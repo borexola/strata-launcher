@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Writes a settings folder that points the launcher at the stand-in for Strata (tools/fake_strata).
+"""Writes a settings folder that points the launcher at a stand-in server: Strata's (tools/fake_strata) or Basalt's.
 
     python tools/make_demo_config.py FOLDER [--port 18431] [--access local|lan] [--server basalt [--how command|systemd]]
 

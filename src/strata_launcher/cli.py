@@ -11,7 +11,7 @@ from .proc import Runner, clean_frozen_environment, own_scope
 
 
 def parser() -> argparse.ArgumentParser:
-    p = argparse.ArgumentParser(prog="strata-launcher", description=f"{APP_NAME}: set up, start, stop and watch a Strata server. "
+    p = argparse.ArgumentParser(prog="strata-launcher", description=f"{APP_NAME}: set up, start, stop and watch a Strata or Basalt server. "
                                 "Without options it opens the window.")
     p.add_argument("--version", action="store_true", help="print the launcher's version")
     p.add_argument("--print", action="store_true", dest="print_command", help="print the command Start runs for the saved settings")
@@ -21,7 +21,7 @@ def parser() -> argparse.ArgumentParser:
     p.add_argument("--at-login", action="store_true", help="used by the start-at-sign-in entry")
     p.add_argument("--tab", choices=("settings", "performance", "log", "setup", "app"), help="open the window on this tab")
     p.add_argument("--selftest", action="store_true",
-                   help="open the window, press its real buttons against a stand-in for Strata and count threads and programs")
+                   help="open the window, press its real buttons against a stand-in for Strata or Basalt and count threads and programs")
     p.add_argument("--selftest-seconds", type=float, default=6.0, help=argparse.SUPPRESS)
     p.add_argument("--my-settings", action="store_true",
                    help="when run from a source tree: use your real settings folder instead of the tree's .dev-settings")

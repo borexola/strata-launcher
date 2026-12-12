@@ -196,8 +196,14 @@ Newest first. One entry per piece of work: what changed, how it was checked, wha
 
 ### 2026-12-11: after the second review (branch `basalt-settings-tab`, not merged)
 
-Committed on the branch on 2026-12-11 as one commit ("After the second review: ..."). Local only: not pushed, no
-pull request, not installed anywhere.
+Committed on the branch on 2026-12-11 as one commit ("After the second review: ..."). Pushed the same day, after a
+check of everything that left the PC (commit messages, author lines and every added line: no keys, names, addresses
+or paths of the PC), and opened as [pull request 3](https://github.com/borexola/strata-launcher/pull/3) into `main`,
+so that the Windows checks run. Not merged, not installed anywhere.
+
+The pull request also carries the change of pull request 2 (the Setup tab follows the systemd service). That one was
+merged into the branch of pull request 1 after pull request 1 had gone into `main`, so `main` did not have it. When
+pull requests are stacked like that, look at what a merge goes into before pressing the button.
 
 A second review of the commit below found one fault outside the code under review and nine in it. What changed:
 
@@ -242,7 +248,7 @@ A second review of the commit below found one fault outside the code under revie
 ### 2026-12-11: every setting of both servers, several graphics cards, Windows (branch `basalt-settings-tab`, not merged)
 
 Committed on the branch on 2026-12-11 as one commit together with the first version below ("Settings tab: every
-setting of Basalt and Strata ..."). Local only: not pushed, no pull request, not installed anywhere.
+setting of Basalt and Strata ..."). Pushed with the entry above as pull request 3.
 
 After a review of the first version of the tab. What changed:
 

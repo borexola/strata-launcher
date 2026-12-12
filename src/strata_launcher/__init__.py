@@ -4,7 +4,7 @@ Unofficial: not made or endorsed by Strata (https://github.com/Niko1221/Strata) 
 (https://github.com/jesdga95/basalt). It contains neither server and runs the one that is installed.
 """
 
-__version__ = "0.0.1"
+__version__ = "0.1.0"
 
 APP_NAME = "Strata Launcher"
 APP_ID = "strata-launcher"

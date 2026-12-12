@@ -194,6 +194,26 @@ is using without asking first.
 
 Newest first. One entry per piece of work: what changed, how it was checked, what was not checked.
 
+### 2026-12-11: a time on every Log line, and when the last answer ended (branch `log-times`)
+
+Version 0.1.0 was released (tag `v0.1.0`, published by the release workflow). After it, on the owner's request:
+
+- **Every line of the Log tab starts with a time.** Engine lines carry the time the launcher read them, which is the
+  time they were written give or take a second (the log is read once a second). A line that carries its own time
+  (Basalt's "12-11 22:51:00 basalt serve: ..." lines, Strata's "engine started" line) keeps that one. Lines that
+  were already in the log when the launcher opened mostly carry no time; they show `--:--:--`, and one line under
+  them says so. Nothing is made up.
+- **The top says when the last answer ended**: "last answer at 23:26:02 · average 563.4", with the date in front
+  when it was not today. For Basalt the time comes from its /metrics: a request's "time" is when it started (two
+  answers of one slot only follow each other that way round), so the end is "time" plus "duration_s". For Strata
+  it is the time the launcher read the answer's line; for an answer from before the launcher opened no time is shown.
+
+Note: Basalt counts every request as an answer, also short checks a client sends (on the owner's PC one arrived
+every five minutes with 16 tokens and "max tokens reached while thinking"). Those move "last answer at" too.
+
+Checked on Linux: 245 tests pass, lint clean; new tests for the times in `tests/test_enginelog.py`,
+`tests/test_metrics.py` and `tests/test_window.py`.
+
 ### 2026-12-11: version 0.1.0 (branch `release-0.1.0`)
 
 Pull request 4 was merged into `main` by the owner. The version is now 0.1.0, the first release since 0.0.1: the

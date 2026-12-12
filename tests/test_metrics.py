@@ -167,3 +167,10 @@ def test_link_speed_names_each_card_when_there_are_several():
     assert metrics.link_speeds({"metrics": {"engine": {"by_card": {0: {"link_gbps": 25.1}}}}}) == "25.1 GB/s"
     assert metrics.link_speeds({"metrics": {"engine": {}}}, SimpleNamespace(pcie=14.2)) == "14.2 GB/s"       # Strata: one figure, from its log
     assert metrics.link_speeds({}) == "-"
+
+
+def test_a_basalt_answer_ended_when_it_started_plus_its_duration():
+    requests = [{"output_tokens": 300, "decode_ms": 3000, "time": 1000.0, "duration_s": 2.5},
+                {"output_tokens": 300, "decode_ms": 3000, "time": 2000.0},
+                {"output_tokens": 300, "decode_ms": 3000}]
+    assert [a["ended"] for a in metrics.answers_from_requests(requests)] == [None, 1002.5, 2000.0]

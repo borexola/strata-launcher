@@ -80,6 +80,13 @@ class Bridge(QObject):
     running = Signal(str, dict)      # (the server found on its port when the window opened, what Basalt tells about itself)
 
 
+def clock_text(at: float) -> str:
+    """A moment as a time of day, with the date in front when it is not today."""
+    when = time.localtime(at)
+    today = time.strftime("%Y-%m-%d") == time.strftime("%Y-%m-%d", when)
+    return time.strftime("%H:%M:%S" if today else "%Y-%m-%d %H:%M:%S", when)
+
+
 def scroll(inner: QWidget) -> QScrollArea:
     area = QScrollArea()
     area.setWidgetResizable(True)
@@ -2212,7 +2219,8 @@ class MainWindow(QMainWindow):
     def refresh_idle_speed(self, summary):
         if summary:
             self.speed_big.setText(f"{summary['last']['tps']:.1f} tok/s")
-            self.speed_small.setText(f"last answer · average {summary['avg']:.1f}")
+            ended = summary["last"].get("ended")
+            self.speed_small.setText(f"last answer{' at ' + clock_text(ended) if ended else ''} · average {summary['avg']:.1f}")
         else:
             self.speed_big.setText("")
             self.speed_small.setText("")

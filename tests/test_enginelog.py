@@ -1,4 +1,7 @@
-from strata_launcher.enginelog import Facts, Perf, Tail, read_run, summarise
+import re
+import time
+
+from strata_launcher.enginelog import UNKNOWN_TIME, Facts, Perf, Tail, line_time, read_run, summarise
 
 START = "[strata] 2026-01-02 03:04:05 engine started: /engine/strata --serve --pack /models/p --max-context 65536 --batch 3"
 ANSWER = ("strata serve: prompt 1500 tokens = 500 reused + 1000 read in 800 ms (1250.0 tok/s), 300 generated in 3000 ms "
@@ -130,9 +133,39 @@ def test_tail_follows_added_lines_and_a_replaced_file(tmp_path):
     assert not first and kinds(recs) == ["answer", "detail"]
     with open(log, "a", encoding="utf-8") as f:
         f.write("ne\n")
-    assert [t for _k, t in tail.read()[0]] == ["half a line"]
+    assert [t[10:] for _k, t in tail.read()[0]] == ["half a line"]
     log.write_text(START + "\n", encoding="utf-8")            # shorter than before: read from its beginning
     recs, _ = tail.read()
     assert kinds(recs) == ["start", "detail"] and tail.perf.answers == []
     tail.follow(str(tmp_path / "other.log"))                  # another log: the figures start again
     assert tail.pos is None and tail.read() == ([], False)
+
+
+TIME = re.compile(r"^(\d{2}:\d{2}:\d{2}|--:--:--)  ")
+
+
+def test_every_line_in_the_log_tab_starts_with_a_time(tmp_path):
+    log = tmp_path / "x.engine.log"
+    log.write_text("\n".join([START] + SETUP + [ANSWER]) + "\n", encoding="utf-8")
+    tail = Tail()
+    tail.follow(str(log))
+    old, first = tail.read()
+    assert first and old and all(TIME.match(t) for _k, t in old)
+    assert old[0][1].startswith("03:04:05  ")                  # the start line carries its own time and keeps it
+    assert any(t.startswith(UNKNOWN_TIME) for _k, t in old)    # the others do not say when they were written ...
+    assert old[-1][0] == "launcher" and UNKNOWN_TIME in old[-1][1]   # ... and the Log tab says so once
+    assert tail.perf.answers[-1]["ended"] is None              # nor when that answer ended
+    before = time.time()
+    with open(log, "a", encoding="utf-8") as f:
+        f.write(ANSWER + "\n12-11 22:51:00 basalt serve: warning: something\n")
+    new, first = tail.read()
+    assert not first and new and all(TIME.match(t) for _k, t in new)
+    assert not any(t.startswith(UNKNOWN_TIME) for _k, t in new) and new[-1][1].startswith("22:51:00  ")
+    assert before - 1 <= tail.perf.answers[-1]["ended"] <= time.time() + 1      # a new answer ended about now
+
+
+def test_a_line_s_own_time():
+    assert line_time(START) == "03:04:05"
+    assert line_time("12-11 22:51:00 basalt serve: warning: x") == "22:51:00"
+    assert line_time("[server] s1 done  pp=28/27c 0.0s  tg=16 610.7t/s") is None
+    assert line_time(ANSWER) is None

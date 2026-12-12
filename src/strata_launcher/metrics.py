@@ -40,6 +40,16 @@ def live_state(sample: dict) -> dict:
     return out
 
 
+def ended(r: dict) -> float | None:
+    """When a request in Basalt's /metrics finished. Its "time" is when it started: two answers of one slot follow each
+    other only that way round, so the end is "time" plus "duration_s"."""
+    at = r.get("time")
+    if not isinstance(at, (int, float)) or at <= 0:
+        return None
+    took = r.get("duration_s")
+    return float(at) + (float(took) if isinstance(took, (int, float)) and took > 0 else 0.0)
+
+
 def answers_from_requests(requests) -> list[dict]:
     """The finished answers in /metrics, oldest first, in the same shape the engine log reader makes.
 
@@ -63,7 +73,7 @@ def answers_from_requests(requests) -> list[dict]:
                     "hit": 100.0 * hit if isinstance(hit, (int, float)) else None,
                     "other": 100.0 * r["pcie_share"] if isinstance(r.get("pcie_share"), (int, float)) else None,
                     "wait_ms": None, "disk_mb": r.get("file_mb"), "faults": None, "files_mb": None,
-                    "time": r.get("time") or 0, "id": r.get("id")})
+                    "time": r.get("time") or 0, "id": r.get("id"), "ended": ended(r)})
     out.sort(key=lambda a: a["time"])
     return out
 

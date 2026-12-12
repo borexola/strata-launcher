@@ -217,6 +217,12 @@ first-start question were drawn without a screen and looked at. No test reads th
 Not checked: the installer and Start-menu texts on Windows (the checks build the installer; nobody reads the
 texts there). The README's pictures still show the window with Strata chosen; there is no picture with Basalt yet.
 
+Pushed the same day, after the same check of everything that leaves the PC as before pull request 3 (the tests on
+an export, lint, no keys or personal details, and that the link to Basalt is the one Basalt's own README gives),
+and opened as [pull request 4](https://github.com/borexola/strata-launcher/pull/4) into `main`: two commits, this
+one and the runbook entry below it. Not merged. A picture with Basalt chosen is a suggestion that waits for the
+owner's word.
+
 ### 2026-12-11: all checks of pull request 3 pass
 
 The two commits after the first run were checked like the first push (tests on an export, lint, no keys or personal

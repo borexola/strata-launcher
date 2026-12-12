@@ -194,6 +194,15 @@ is using without asking first.
 
 Newest first. One entry per piece of work: what changed, how it was checked, what was not checked.
 
+### 2026-12-12: version 0.1.1 (branch `release-0.1.1`)
+
+Pull requests 6 (a time on every Log line, when the last answer ended) and 7 (the Performance tiles stay in one
+row) were merged into `main` by the owner. The version is now 0.1.1. Nothing else changed: the number is still read
+from `src/strata_launcher/__init__.py` alone, and the settings file is still version 2. People on 0.0.1 or 0.1.0
+are offered 0.1.1 by the same update check as before.
+
+After this is merged and `main`'s checks pass, the tag `v0.1.1` publishes the release.
+
 ### 2026-12-11: the Performance tiles stay in one row (branch `steady-tiles`)
 
 The owner saw the tiles of the Performance tab disappear and reappear. Cause: a tile was as wide as its big word,

@@ -338,6 +338,32 @@ def test_a_long_drive_name_does_not_widen_the_page_in_a_small_window(basalt_file
         close(win)
 
 
+def test_the_tiles_stay_in_one_row_whatever_they_say(basalt_file):
+    """A long word in a tile ("Writing a tool call") once made the tiles too wide for one row: the "Right now" row
+    turned into two rows and back every few seconds, and the page under it jumped. The width of the words no longer
+    counts; a word that does not fit is shortened, and shown whole when the pointer rests on it."""
+    from strata_launcher.ui.window import TABS
+    basalt_file()
+    win = open_window()
+    try:
+        win.tabs.setCurrentIndex(TABS.index("performance"))
+        win.resize(1000, 900)
+        pump(lambda: False, 0.4)
+        grid, tile = win.now_tiles["state"].parentWidget(), win.now_tiles["state"]
+        assert grid.now == 4
+        for word in ("Writing a tool call about a very long subject indeed", "Idle", "Thinking", "Reading the prompt"):
+            tile.set(word, "1 of 2 slots busy")
+            pump(lambda: False, 0.2)
+            assert grid.now == 4, word
+        tile.set("Writing a tool call about a very long subject indeed", "")
+        pump(lambda: False, 0.2)
+        assert tile.full.startswith("Writing") and tile.value.text().endswith("…") and tile.value.toolTip() == tile.full
+        tile.set("Idle", "")
+        assert tile.value.text() == "Idle" and tile.value.toolTip() == ""
+    finally:
+        close(win)
+
+
 def test_the_window_says_when_a_save_would_change_more_than_the_value(basalt_file):
     """First review, point 11: a file laid out by hand is written in the plain layout, and a name written twice keeps
     only its last value. Both were silent."""

@@ -272,6 +272,12 @@ class Tile(QFrame):
             lay.addWidget(w)
         self.unit.setMinimumHeight(30)
         self.unit.setAlignment(Qt.AlignHCenter | Qt.AlignTop)
+        # The big figure never decides how wide the tile is: a long word ("Writing a tool call") once made the
+        # tiles too wide for one row, so the row turned into two rows and back every few seconds. A word that does
+        # not fit is shortened with "…" and shown whole when the pointer rests on it.
+        self.value.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
+        self.value.setMinimumWidth(0)
+        self.full = "-"
 
     def fit(self):
         """Room for every line of the small text. A wrapped label inside a grid is otherwise given two lines, and a
@@ -284,16 +290,24 @@ class Tile(QFrame):
     def resizeEvent(self, event):
         super().resizeEvent(event)
         self.fit()
+        self.show_value()
+
+    def show_value(self):
+        room = self.value.width()
+        text = self.value.fontMetrics().elidedText(self.full, Qt.ElideRight, room) if room > 0 else self.full
+        if self.value.text() != text:
+            self.value.setText(text)
+        tip = self.full if text != self.full else ""
+        if self.value.toolTip() != tip:
+            self.value.setToolTip(tip)
 
     def set(self, value: str, unit: str = ""):
-        if self.value.text() != value:
-            self.value.setText(value)
+        if self.full != value:
+            self.full = value
+            self.show_value()
         if self.unit.text() != unit:
             self.unit.setText(unit)
             self.fit()
-        holder = self.parentWidget()
-        if isinstance(holder, TileGrid):
-            holder.refit()                                   # a longer word may need the tiles in two rows
 
 
 class TileGrid(QWidget):

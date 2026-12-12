@@ -105,6 +105,8 @@ def sample(s):
     if s["type"] == "choice":
         values = [o[0] for o in s["options"] if o[0] != ""]
         return values[-1] if values else "models/x.basalt"
+    if s["as"] == "number" and s.get("whole"):
+        return "7"
     return {"number": "0.25", "list": "1,20" if s.get("count") == 2 else "a.example,b.example", "auto": "auto", "int": "7"}.get(s["as"], "some text")
 
 
@@ -133,3 +135,17 @@ def test_every_basalt_setting_is_written_where_basalt_reads_it_and_read_back(tmp
     assert basaltconf.save(conf, settings, edits, cards=2)["changes"] == []             # the same again: nothing to write
     cleared = basaltconf.save(conf, settings, {s["key"]: basaltconf.empty(s) for s in settings if not s.get("required")}, cards=2)
     assert cleared["ok"] and json.loads(conf.read_text(encoding="utf-8")) == {"version": 2, "models": [{"model": "models/x.basalt"}], "server": {}, "engine": {}}
+
+
+def test_the_names_basalt_knows_are_those_of_its_own_tables():
+    """"Other settings" refuses a name Basalt does not have. The names it goes by are the three lists taken from Basalt
+    itself (its option parser, its model options, its engine's --list-flags), kept beside the tests."""
+    names = basaltconf.load_names(user_file=Path("does-not-exist.json"))
+    assert names["version"] == "0.7.3" and names["added"] == set()
+    lists = basalt_lists()
+    for part in ("server", "model", "engine"):
+        assert names[part] == set(lists[part]), part
+    settings, _ = basaltconf.load_settings(user_file=Path("does-not-exist.json"), platform="linux")
+    for s in settings:                                       # every listed setting stands where Basalt takes it
+        part = "server" if s["where"] == "server" else "engine"
+        assert basaltconf.name_problem(s["name"], part, names) is None, s["name"]

@@ -139,6 +139,8 @@ def test_a_basalt_whose_engine_ended_is_not_called_running(basalt_env):
         assert pump(lambda: win.status_title.text() == "Model not loaded", 10)
         assert "no model is loaded" in win.status_sub.text() and "Press Restart" in win.status_sub.text()
         assert said(win, "its model is no longer loaded", "error") and win.now_tiles["state"].value.text() == "Not loaded"
+        under = win.last_line.text()                         # the status says it; the line under it adds only where to look
+        assert "may say why" in under and "no longer loaded" not in under and "no model is loaded" not in under
         assert win.btn_stop.isEnabled() and win.btn_start.text() == "Restart with these settings"
         win.btn_start.click()                                # Restart loads it again
         assert pump(lambda: win.busy is None and win.status_title.text() in ("Running", "Reading the prompt…", "Answering…"), 30)

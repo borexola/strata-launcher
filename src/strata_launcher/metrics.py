@@ -90,20 +90,45 @@ def short_gpu(name: str) -> str:
     return " ".join(name.split()) or "Graphics card"
 
 
-UNKNOWN_SHARE = "in use (the server does not say how much of it is the model)"
+UNKNOWN_SHARE = "in use (the server does not say which card holds how much of the model)"
 
 
-def memory_picture(sample: dict, perf=None) -> list[tuple[str, float, list[tuple[str, float, str]]]]:
+def strata_cards_used(gpu="", roles="") -> list[int] | None:
+    """The cards Strata uses, by the driver's numbers, as the launcher's own Strata settings name them: "A role for
+    each card" (1=main,0=helper: every card that is not off) or else "Cards to use" (0 or 0,1). None when the settings
+    name none (Strata chooses then, and does not tell the launcher) or cannot be read."""
+    used: list[int] = []
+    roles, gpu = str(roles or "").strip(), str(gpu or "").strip()
+    if roles:
+        for part in roles.split(","):
+            card, eq, role = part.partition("=")
+            if not eq or not card.strip().isdigit():
+                return None
+            if role.strip().lower() in ("main", "helper"):
+                used.append(int(card))
+    elif gpu:
+        for card in gpu.split(","):
+            if not card.strip().isdigit():
+                return None
+            used.append(int(card))
+    return sorted(set(used)) or None
+
+
+def memory_picture(sample: dict, perf=None, strata_cards: list[int] | None = None) -> list[tuple[str, float, list[tuple[str, float, str]]]]:
     """Where the graphics memory and the RAM go, as bars: [(name, total GiB, [(label, GiB, colour key)])].
 
     The cards come from the driver, the model's parts from the engine (its /metrics, else its log), the RAM from
     the system. Colour keys: model, slots, other, file, free.
 
     Which card holds how much of the model: Basalt says it for every card by the card's number ("by_card"), so each
-    bar shows its own card's figure, whichever card is the main one and however many there are. Strata gives one
-    figure for the main card and one for all cards together: with two cards the rest is the second card's; with three
-    or more nobody can tell how the rest is divided, so those cards show what is in use and say that the model's
-    share of it is not known. Two cards of the same make get "Card N" in front of their name, so each has its bar.
+    bar shows its own card's figure, whichever card is the main one and however many there are.
+
+    Strata does not: its engine counts the cards in an order of its own (Strata's server sets it: helpers first, the
+    main card last, and without roles the faster card last), and its figures name "its 1st card", not a card the
+    driver numbers. So on a computer with several cards the model's share is drawn on a card only when one card is in
+    use (`strata_cards`, from strata_cards_used, names exactly one): then everything is on that card. Otherwise the
+    cards Strata uses show what is in use and say that the model's share of it is not known, and a card Strata is told
+    to leave alone shows plain use. Two cards of the same make get "Card N" in front of their name.
     """
     eng = (sample.get("metrics") or {}).get("engine") or {}
     running = bool(sample.get("engine_pid")) or bool(sample.get("health"))
@@ -125,11 +150,19 @@ def memory_picture(sample: dict, perf=None) -> list[tuple[str, float, list[tuple
         if by_card and running:
             model = min(((own or {}).get("model_mib") or 0.0) / 1024, used)
             sl = min(((own or {}).get("kv_mib") or 0.0) / 1024, max(0.0, used - model))
-        elif i >= 1 and len(shown) > 2 and (g0 or g1):       # Strata, three or more cards: the rest is not divided by card
-            bars.append((name, total, [s for s in ((UNKNOWN_SHARE, used, "other"), ("free", max(0.0, total - used), "free")) if s[1] > 0.005]))
-            continue
+        elif len(shown) > 1 and (g0 or g1):                  # Strata on a computer with several cards
+            index = g.get("index", i)
+            if strata_cards and len(strata_cards) == 1:      # one card in use: all of it is there
+                mine = index == strata_cards[0]
+                model = min(((g0 or 0.0) + (g1 or 0.0)) if mine else 0.0, used)
+                sl = min((slots or 0.0) if mine else 0.0, max(0.0, used - model))
+            elif strata_cards and index not in strata_cards:  # a card Strata is told to leave alone
+                model = sl = 0.0
+            else:                                            # which card holds which part: Strata does not say
+                bars.append((name, total, [s for s in ((UNKNOWN_SHARE, used, "other"), ("free", max(0.0, total - used), "free")) if s[1] > 0.005]))
+                continue
         else:
-            model = min((g0 if i == 0 else g1 if i == 1 else None) or 0.0, used)
+            model = min((g0 if i == 0 else None) or 0.0, used)
             sl = min((slots or 0.0) if i == 0 else 0.0, max(0.0, used - model))
         segs = [("the model", model, "model"), ("request slots", sl, "slots"),
                 ("everything else", max(0.0, used - model - sl), "other"), ("free", max(0.0, total - used), "free")]
@@ -147,7 +180,9 @@ def memory_picture(sample: dict, perf=None) -> list[tuple[str, float, list[tuple
 
 
 def model_parts(sample: dict, perf=None) -> str:
-    """"The model's parts" in one line: how much of the model each card and the RAM hold, with every card named."""
+    """"The model's parts" in one line: how much of the model each card and the RAM hold. Basalt: every card by its
+    number. Strata: "main card" and "2nd card" are the engine's own names; with several cards in the computer they
+    are written as Strata's, because they need not be the driver's card 0 and card 1 (see memory_picture)."""
     eng = (sample.get("metrics") or {}).get("engine") or {}
     by_card = eng.get("by_card") if isinstance(eng.get("by_card"), dict) else None
     if by_card:
@@ -155,7 +190,13 @@ def model_parts(sample: dict, perf=None) -> str:
         if eng.get("ram_experts_mib"):
             parts.append(f"RAM {eng['ram_experts_mib'] / 1024:.1f}")
         return " + ".join(parts) + " GiB" if parts else "-"
-    parts = [f"{n} {g:.1f}" for g, n in ((getattr(perf, "gpu0_gib", None), "main card"), (getattr(perf, "gpu1_gib", None), "2nd card"),
+    several = len([g for g in cards(sample) if g.get("used") is not None]) > 1
+    first, second = ("Strata's 1st card", "the other cards it uses") if several else ("main card", "2nd card")
+    rest = getattr(perf, "gpu1_gib", None)
+    both, primary = eng.get("expert_cache_mib"), eng.get("expert_cache_primary_mib")
+    if several and both and primary and both > primary:      # all cards together, from Strata's own figures: covers a 3rd and 4th card
+        rest = (both - primary) / 1024
+    parts = [f"{n} {g:.1f}" for g, n in ((getattr(perf, "gpu0_gib", None), first), (rest, second),
                                          (getattr(perf, "ram_gib", None), "RAM")) if g]
     total = getattr(perf, "total_gib", None)
     return ((f"{total:.1f} GiB = " if total else "") + " + ".join(parts) + " GiB") if parts else "-"

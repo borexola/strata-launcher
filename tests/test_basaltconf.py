@@ -179,8 +179,8 @@ def all_settings():
     return settings
 
 
-def scratch(tmp_path, data):
-    conf = tmp_path / "basalt.json"
+def scratch(tmp_path, data, name="basalt.json"):
+    conf = tmp_path / name
     conf.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
     return conf
 
@@ -353,3 +353,118 @@ def test_model_files_keep_the_configs_own_slashes(tmp_path):
     files = basaltconf.model_files(conf, back)
     assert files[0] == "models\\a.basalt" and (files == ["models\\a.basalt", "models\\b.basalt"] or os.name != "nt" and files == ["models\\a.basalt"])
     assert basaltconf.model_files(conf, {"models": [{"model": "a.basalt"}]}) == ["a.basalt"]
+
+
+# ---------- what Basalt would refuse is not written (second review: N1, N3, N5) ----------
+@pytest.mark.parametrize("key,bad,good", [
+    ("top_p", ["2", "0", "-0.1", "1.01"], ["1", "0.95", "0.01"]),
+    ("temperature", ["-1", "-0.01"], ["0", "0.7", "2"]),
+    ("seed", ["0.5", "1.5"], ["42", "0", "-1"]),
+    ("answer_room", ["word", "-1", "2.5", "true"], ["auto", "AUTO", "0", "4096"]),
+    ("min_p", ["2", "-0.1"], ["0", "1", "0.05"]),
+    ("tfs", ["2", "-1"], ["0", "1", "0.9"]),
+    ("typical", ["2"], ["0.5"]),
+    ("top_a", ["2"], ["0", "0.2"]),
+    ("xtc_threshold", ["2", "0.51"], ["0", "0.5", "0.1"]),
+    ("xtc_probability", ["2"], ["1", "0.5"]),
+    ("repetition_penalty", ["0", "-1"], ["1", "1.1"]),
+    ("thinking_temperature", ["-1"], ["0", "0.6"]),
+    ("cost_in", ["-1"], ["0", "2.5"]),
+])
+def test_a_value_basalt_would_refuse_is_not_written(tmp_path, key, bad, good):
+    """The limits are Basalt 0.7.3's own (serve/config.py: SAMPLING_KEYS, answer_room, cost_rate)."""
+    settings = all_settings()
+    conf = scratch(tmp_path, {"version": 2, "models": [{"model": "m.basalt"}]})
+    before = conf.read_text(encoding="utf-8")
+    label = next(s["label"] for s in settings if s["key"] == key)
+    for value in bad:
+        result = basaltconf.save(conf, settings, {key: value})
+        assert not result["ok"] and result["problem"].startswith(label + ":") and "Basalt would refuse to start with it." in result["problem"], (value, result)
+        assert conf.read_text(encoding="utf-8") == before and not basaltconf.backups(conf)
+    for i, value in enumerate(good):
+        assert basaltconf.save(conf, settings, {key: value}, now=1_800_000_000 + i)["ok"], value
+
+
+def test_the_sentence_for_a_refused_value_says_what_basalt_takes():
+    by_key = {s["key"]: s for s in all_settings()}
+    said = lambda key, value: basaltconf.bound_problem(by_key[key], value)
+    assert said("top_p", 2) == "Top-p: 2 is not a number above 0 and at most 1. Basalt would refuse to start with it."
+    assert said("xtc_threshold", 2).startswith(f"{by_key['xtc_threshold']['label']}: 2 is not a number from 0 to 0.5.")
+    assert said("temperature", -1).startswith(f"{by_key['temperature']['label']}: -1 is not a number 0 or more.")
+    assert said("seed", 0.5).startswith(f"{by_key['seed']['label']}: 0.5 is not a whole number.")
+    assert "\"word\" is not \"auto\" or a whole number 0 or more." in said("answer_room", "word")
+    assert said("context", "anything") is None               # no limit in the list: the engine says it at its start
+    for wrong in ({"least": "0"}, {"most": True}, {"whole": 1}, {"words": "auto"}):
+        assert basaltconf.check_setting({**by_key["top_p"], **wrong}), wrong
+
+
+def test_other_settings_take_only_names_basalt_has(tmp_path):
+    settings, names = all_settings(), basaltconf.load_names(user_file=tmp_path / "none.json")
+    conf = scratch(tmp_path, {"version": 2, "server": {"port": 8080}, "engine": {"an-old-name": 1}, "models": [{"model": "m.basalt"}]})
+    before = conf.read_text(encoding="utf-8")
+    for part, text, words in (("engine", "no-such-flag = 1", "Basalt 0.7.3 has no setting named \"no-such-flag\""),
+                              ("model", "gap-warning = true", "has no setting named \"gap-warning\""),          # one letter short
+                              ("server", "gap-warnings = true", "is a setting of the engine, not of the whole server"),
+                              ("server", "max-context = 1", "has a field of its own"),
+                              ("server", "reasoning-effort = high", "has a field of its own, \"Thinking effort\""),
+                              ("engine", "no-kv-pool = true", "is a setting of the whole server"),
+                              ("server", "nonsense = 1", "has no setting named \"nonsense\"")):
+        result = basaltconf.save(conf, settings, {}, other={part: text}, known=names)
+        assert not result["ok"] and words in result["problem"], (text, result)
+        assert conf.read_text(encoding="utf-8") == before
+    # a name Basalt has is written; one the file already held is left alone, whatever it is
+    ok = basaltconf.save(conf, settings, {}, other={"engine": "an-old-name = 2\ngap-warnings = false\ntrace_ring = 64", "server": "no-kv-pool = true"}, known=names)
+    assert ok["ok"], ok
+    data = json.loads(conf.read_text(encoding="utf-8"))
+    assert data["engine"] == {"an-old-name": 2, "gap-warnings": False, "trace-ring": 64} and data["server"] == {"port": 8080, "no-kv-pool": True}
+    # a newer Basalt: the person adds its new name in their own options.json
+    mine = tmp_path / "options.json"
+    mine.write_text(json.dumps({"basalt_names": ["brand-new-flag"]}), encoding="utf-8")
+    newer = basaltconf.load_names(user_file=mine)
+    assert basaltconf.save(conf, settings, {}, other={"engine": "an-old-name = 2\ngap-warnings = false\ntrace-ring = 64\nbrand-new-flag = 3"}, known=newer)["ok"]
+    assert basaltconf.name_problem("anything", "engine", {}) is None and basaltconf.name_problem("anything", "engine", None) is None   # no list: no check
+
+
+def test_several_models_a_change_says_whom_it_is_for(tmp_path):
+    """The second review's case: model 1 has kv fp16, all models share kv q4_0. Emptying model 1's field used to take
+    the shared value away too, so model 2 changed without a word."""
+    settings = all_settings()
+    start = {"version": 2, "engine": {"max-context": 65536, "kv": "int8"},
+             "models": [{"model": "a.basalt", "kv": "fp16"}, {"model": "b.basalt"}]}
+    conf = scratch(tmp_path, start)
+    kv, context = (next(s["label"] for s in settings if s["key"] == k) for k in ("kv", "context"))
+    gone = basaltconf.save(conf, settings, {"kv": ""}, entry=0, now=1_800_000_000)
+    assert gone["changes"] == [f"{kv}: fp16 → int8, the value all models share, for this model"]
+    data = json.loads(conf.read_text(encoding="utf-8"))
+    assert data["engine"] == start["engine"] and data["models"] == [{"model": "a.basalt"}, {"model": "b.basalt"}]      # model 2 is as it was
+    again = basaltconf.save(conf, settings, {"kv": ""}, entry=0, now=1_800_000_001)      # emptied once more: now it is the shared value that goes
+    assert again["changes"] == [f"{kv}: int8 → Basalt's default, for every model (the file sets it for all models at once)"]
+    shared = basaltconf.save(conf, settings, {"context": "32768"}, entry=1, now=1_800_000_002)
+    assert shared["changes"] == [f"{context}: 65536 → 32768, for every model (the file sets it for all models at once)"]
+    own = basaltconf.save(conf, settings, {"kv": "nvfp4", "running": "3"}, entry=1, now=1_800_000_003)      # new values: this model's own
+    assert sorted(own["changes"]) == sorted([f"{kv}: Basalt's default → nvfp4, for this model",
+                                            f"{next(s['label'] for s in settings if s['key'] == 'running')}: Basalt's default → 3, for this model"])
+    data = json.loads(conf.read_text(encoding="utf-8"))
+    assert data["engine"] == {"max-context": 32768} and data["models"] == [{"model": "a.basalt"}, {"model": "b.basalt", "kv": "nvfp4", "max-running": 3}]
+    # one model in the file: as before, a model-wide setting goes where all models share it, and nothing is added to the sentence
+    single = scratch(tmp_path, {"version": 2, "models": [{"model": "a.basalt"}]}, name="single.json")
+    one = basaltconf.save(single, settings, {"kv": "nvfp4"})
+    assert one["changes"] == [f"{kv}: Basalt's default → nvfp4"] and json.loads(single.read_text(encoding="utf-8"))["engine"] == {"kv": "nvfp4"}
+
+
+def test_when_the_cards_cannot_be_counted_the_save_says_what_it_could_not_check(tmp_path):
+    """No driver tool, or it is switched off: the card count is not known. What needs no count is still refused; the
+    rest is written, and the Log is told what nobody checked."""
+    settings = all_settings()
+    conf = scratch(tmp_path, {"version": 2, "models": [{"model": "m.basalt"}]})
+    refused = basaltconf.save(conf, settings, {"gpu": "0,1"}, cards=None)                # two cards and no mode: wrong with any count
+    assert not refused["ok"] and "must be set" in refused["problem"]
+    high = basaltconf.save(conf, settings, {"gpu": "0,5", "gpu_mode": "peer"}, cards=None, now=1_800_000_000)
+    assert high["ok"] and len(high["unchecked"]) == 1 and "could not check that card 5" in high["unchecked"][0]
+    every = basaltconf.save(conf, settings, {"gpu": "all", "gpu_mode": ""}, cards=None, now=1_800_000_001)
+    assert every["ok"] and len(every["unchecked"]) == 1 and "is \"all\"" in every["unchecked"][0] and "cannot count" in every["unchecked"][0]
+    same = basaltconf.save(conf, settings, {"context": "8192"}, cards=None, now=1_800_000_002)      # said when it changes, not at every Save
+    assert same["ok"] and same["unchecked"] == []
+    known = basaltconf.save(conf, settings, {"gpu": "0"}, cards=2, now=1_800_000_003)
+    assert known["ok"] and known["unchecked"] == []
+    assert basaltconf.save(conf, settings, {"gpu": "0,5", "gpu_mode": "peer"}, cards=2)["ok"] is False      # with a count it is refused, as before

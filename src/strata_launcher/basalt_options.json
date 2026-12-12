@@ -25,8 +25,53 @@
     "'wide': true gives the field more room, for long values such as file names.",
     "'systems': [\"linux\"] leaves a setting out on other systems, for what Basalt has on Linux only.",
     "A 'list' may have 'items': 'number' (the parts are written as numbers) and 'count' (how many parts it needs).",
-    "A setting this list does not name can still be set: the tab's last card takes any name and value."
+    "A setting this list does not name can still be set: the tab's last card takes any name and value.",
+    "Limits Basalt itself puts on a value may be given, so a value it would refuse is not written: 'least', 'most'",
+    "(the smallest and largest number), 'above' (larger than this), 'whole': true (no fraction) and 'words' (words it takes in",
+    "place of a number, such as [\"auto\"]). 'names' below lists every name this Basalt version knows, by the part of the config it",
+    "belongs to; a name typed under \"Other settings\" that is not among them is not written. For a newer Basalt, add names with",
+    "'basalt_names': [\"a-new-name\"] in your options.json."
   ],
+  "names": {
+    "version": "0.7.3",
+    "server": [
+      "alias", "allowed-host", "answer-room", "api-key", "api-key-file", "cors-origin", "cost-cache-hit", "cost-cache-write", "cost-in", "cost-out",
+      "debug", "dynatemp-exponent", "dynatemp-max", "dynatemp-min", "engine-bin", "fit-max-tokens", "force-call-on-reopen", "frequency-penalty",
+      "gbnf-grammar", "gpu", "gpu-mode", "gpu-share", "grammar", "health-loading", "host", "idle-sleep", "idle-unload", "image-dir",
+      "image-remote-only", "image-url-host", "kv-pool", "lazy", "max-payload-mib", "max-running", "media-cache", "min-free-vram-mib", "min-p",
+      "mock-engine", "model", "model-cache-mib", "more-samplers", "no-grammar", "no-kv-pool", "open", "penalty-last-n", "port", "presence-penalty",
+      "reasoning-budget-tokens", "reasoning-effort", "repetition-penalty", "request-lines", "script", "seed", "session-headers", "smoothing-curve",
+      "smoothing-factor", "temperature", "tfs", "thinking-loop-tokens", "thinking-max-codeblocks", "thinking-temperature", "tokenizer", "top-a",
+      "top-k", "top-p", "totals-file", "totals-reset", "typical", "video-max-tokens", "vision", "vision-exe", "xtc-probability", "xtc-threshold"
+    ],
+    "model": [
+      "alias", "answer-room", "fit-max-tokens", "frequency-penalty", "gpu", "gpu-mode", "gpu-share", "grammar", "idle-sleep", "idle-unload",
+      "kv-pool", "max-running", "media-cache", "min-free-vram-mib", "min-p", "model", "penalty-last-n", "presence-penalty", "reasoning-budget-tokens",
+      "reasoning-effort", "repetition-penalty", "seed", "temperature", "thinking-loop-tokens", "thinking-max-codeblocks", "top-k", "top-p",
+      "video-max-tokens", "vision", "vision-exe"
+    ],
+    "engine": [
+      "adapt-decay", "adapt-every", "adapt-swaps", "checkpoint-pool-mib", "control-vector", "control-vector-layer-range", "control-vector-scaled",
+      "conversation-cache-dir", "conversation-cache-disk-mib", "conversation-cache-disk-min-tokens", "conversation-cache-disk-queue-mib",
+      "conversation-cache-eviction", "conversation-cache-mib", "conversation-cache-min-free-mib", "conversation-cache-min-tokens",
+      "conversation-cache-prefault-mib", "conversation-cache-slots", "cvec-dir", "cvec-mode", "decode-timing", "diag-batch-check", "diag-drafter-gpu",
+      "diag-dump", "diag-fixed-experts", "diag-gpu-check", "diag-gpu-cut", "diag-gpu-ref", "diag-gpu-same", "diag-gpu-trace", "diag-logits",
+      "diag-main-card-bits", "diag-rows", "diag-serial-prompt", "diag-teacher", "diag-tier-frozen", "diag-tier-ram", "diag-tier-vram",
+      "diag-tree-verify", "dmtp-weights", "draft-experts", "draft-log", "draft-vocab", "drafter", "dump-final-r", "dump-mixed", "dump-residual",
+      "dump-routing", "eos-ids", "exp", "expert-cache", "expert-profile", "expert-profile-save", "expert-profile-save-every", "force-zero-doorbell",
+      "gap-warnings", "gpu", "gpu-mode", "gpu-only-full", "gpu-plan", "gpu-share", "gpu-stages", "grammar", "graph-only", "greedy", "help", "image",
+      "image-at", "image-pad-id", "kv", "kv-pool", "kv-resident", "list-flags", "max-context", "max-new", "max-running", "mmap-experts", "model",
+      "more-samplers", "mtp-max-t", "mtp-window", "no-capture", "no-pool", "no-prompt-skip", "pack", "peer-adapt-swaps", "peer-exclusive",
+      "peer-reserve-mib", "ple-delay-us", "ple-inflight", "ple-io", "ple-row-cache", "pool-affinity", "pool-workers", "ppl-base", "ppl-out",
+      "prefill", "prefill-cpu-share", "prefill-until", "profile", "prompt-cache", "prompt-cache-every", "prompt-cache-root", "ram-reserve-mib",
+      "relaxed-drafting", "reproducible", "resident-budget-gib", "resident-cpu-experts", "resident-experts", "rope-freq-base", "rope-freq-scale",
+      "rope-scale", "rope-scaling", "route-prior", "route-tail-skip", "script-filter", "seed", "serve", "shared-expert-arena", "short-read", "spec",
+      "spec-corrupt", "spec-oracle", "stage-timing", "stall-seconds", "stats", "stop-eos", "suffix-draft", "tail-role-token", "temperature", "tokens",
+      "tokens-file", "top-k", "top-p", "trace-dir", "trace-gap-ms", "trace-ring", "turn-token", "version", "vision", "vision-external",
+      "vram-elastic", "vram-reserve-mib", "vram-segment-mib", "wait-stats", "yarn-attn-factor", "yarn-beta-fast", "yarn-beta-slow", "yarn-ext-factor",
+      "yarn-orig-ctx"
+    ]
+  },
   "settings": [
     {
       "key": "model",
@@ -911,7 +956,12 @@
       "as": "auto",
       "where": "model",
       "name": "answer-room",
-      "common": false
+      "common": false,
+      "words": [
+        "auto"
+      ],
+      "whole": true,
+      "least": 0
     },
     {
       "key": "thinking_loop",
@@ -1085,7 +1135,8 @@
       "as": "number",
       "where": "model",
       "name": "temperature",
-      "common": false
+      "common": false,
+      "least": 0
     },
     {
       "key": "top_p",
@@ -1098,7 +1149,9 @@
       "as": "number",
       "where": "model",
       "name": "top-p",
-      "common": false
+      "common": false,
+      "above": 0,
+      "most": 1
     },
     {
       "key": "top_k",
@@ -1126,7 +1179,9 @@
       "as": "number",
       "where": "model",
       "name": "min-p",
-      "common": false
+      "common": false,
+      "least": 0,
+      "most": 1
     },
     {
       "key": "presence_penalty",
@@ -1165,7 +1220,8 @@
       "as": "number",
       "where": "model",
       "name": "repetition-penalty",
-      "common": false
+      "common": false,
+      "above": 0
     },
     {
       "key": "penalty_last_n",
@@ -1193,7 +1249,8 @@
       "as": "number",
       "where": "model",
       "name": "seed",
-      "common": false
+      "common": false,
+      "whole": true
     },
     {
       "key": "thinking_temperature",
@@ -1206,7 +1263,8 @@
       "as": "number",
       "where": "server",
       "name": "thinking-temperature",
-      "common": false
+      "common": false,
+      "least": 0
     },
     {
       "key": "tfs",
@@ -1219,7 +1277,9 @@
       "as": "number",
       "where": "server",
       "name": "tfs",
-      "common": false
+      "common": false,
+      "least": 0,
+      "most": 1
     },
     {
       "key": "typical",
@@ -1232,7 +1292,9 @@
       "as": "number",
       "where": "server",
       "name": "typical",
-      "common": false
+      "common": false,
+      "least": 0,
+      "most": 1
     },
     {
       "key": "top_a",
@@ -1245,7 +1307,9 @@
       "as": "number",
       "where": "server",
       "name": "top-a",
-      "common": false
+      "common": false,
+      "least": 0,
+      "most": 1
     },
     {
       "key": "xtc_threshold",
@@ -1258,7 +1322,9 @@
       "as": "number",
       "where": "server",
       "name": "xtc-threshold",
-      "common": false
+      "common": false,
+      "least": 0,
+      "most": 0.5
     },
     {
       "key": "xtc_probability",
@@ -1271,7 +1337,9 @@
       "as": "number",
       "where": "server",
       "name": "xtc-probability",
-      "common": false
+      "common": false,
+      "least": 0,
+      "most": 1
     },
     {
       "key": "dynatemp_min",
@@ -1284,7 +1352,8 @@
       "as": "number",
       "where": "server",
       "name": "dynatemp-min",
-      "common": false
+      "common": false,
+      "least": 0
     },
     {
       "key": "dynatemp_max",
@@ -1297,7 +1366,8 @@
       "as": "number",
       "where": "server",
       "name": "dynatemp-max",
-      "common": false
+      "common": false,
+      "least": 0
     },
     {
       "key": "dynatemp_exponent",
@@ -1310,7 +1380,8 @@
       "as": "number",
       "where": "server",
       "name": "dynatemp-exponent",
-      "common": false
+      "common": false,
+      "least": 0
     },
     {
       "key": "smoothing_factor",
@@ -1323,7 +1394,8 @@
       "as": "number",
       "where": "server",
       "name": "smoothing-factor",
-      "common": false
+      "common": false,
+      "least": 0
     },
     {
       "key": "smoothing_curve",
@@ -2377,7 +2449,8 @@
       "as": "number",
       "where": "server",
       "name": "cost-in",
-      "common": false
+      "common": false,
+      "least": 0
     },
     {
       "key": "cost_out",
@@ -2390,7 +2463,8 @@
       "as": "number",
       "where": "server",
       "name": "cost-out",
-      "common": false
+      "common": false,
+      "least": 0
     },
     {
       "key": "cost_cache_write",
@@ -2403,7 +2477,8 @@
       "as": "number",
       "where": "server",
       "name": "cost-cache-write",
-      "common": false
+      "common": false,
+      "least": 0
     },
     {
       "key": "cost_cache_hit",
@@ -2416,7 +2491,8 @@
       "as": "number",
       "where": "server",
       "name": "cost-cache-hit",
-      "common": false
+      "common": false,
+      "least": 0
     },
     {
       "key": "mock_engine",

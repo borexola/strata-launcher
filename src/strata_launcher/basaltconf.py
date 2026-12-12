@@ -40,6 +40,9 @@ MODEL_ENDING = ".basalt"
 
 
 # ---------- the settings list ----------
+BOUNDS = ("least", "most", "above")
+
+
 def check_setting(s) -> str | None:
     """None for a usable Basalt setting, else one plain sentence that says what is wrong with it."""
     why = options.check_setting(s)
@@ -59,6 +62,50 @@ def check_setting(s) -> str | None:
     systems = s.get("systems")
     if systems is not None and not (isinstance(systems, list) and all(isinstance(x, str) for x in systems)):
         return f"setting '{key}': 'systems' must be a list such as [\"linux\"]"
+    for bound in BOUNDS:
+        if bound in s and (isinstance(s[bound], bool) or not isinstance(s[bound], (int, float))):
+            return f"setting '{key}': '{bound}' must be a number"
+    if "whole" in s and not isinstance(s["whole"], bool):
+        return f"setting '{key}': 'whole' must be true or false"
+    words = s.get("words")
+    if words is not None and not (isinstance(words, list) and all(isinstance(x, str) for x in words)):
+        return f"setting '{key}': 'words' must be a list of words such as [\"auto\"]"
+    return None
+
+
+def bounds_text(s: dict) -> str:
+    """What Basalt takes for this setting, as the end of a sentence: "a number above 0 and at most 1"."""
+    parts = []
+    if "above" in s:
+        parts.append(f"above {s['above']:g}")
+    if "least" in s:
+        parts.append(f"from {s['least']:g}" if "most" in s else f"{s['least']:g} or more")
+    if "most" in s:
+        parts.append(f"to {s['most']:g}" if "least" in s else f"at most {s['most']:g}")
+    what = ("a whole number" if s.get("whole") else "a number") + (" " + (" " if "least" in s and "most" in s else " and ").join(parts) if parts else "")
+    return " or ".join([f'"{w}"' for w in s.get("words") or []] + [what])
+
+
+def bound_problem(s: dict, value) -> str | None:
+    """One plain sentence when Basalt would refuse this value at its start, by the limits the settings list gives
+    ('least', 'most', 'above', 'whole', and 'words' for the words it takes instead of a number). None when it is
+    fine, or when the list gives no limit: then only Basalt's engine knows, and says so when it starts."""
+    if not any(k in s for k in (*BOUNDS, "whole", "words")):
+        return None
+    items = value if isinstance(value, list) else [value]
+    for v in items:
+        if isinstance(v, str):
+            if v.strip().lower() in [w.lower() for w in s.get("words") or []]:
+                continue
+            return f"{s['label']}: \"{v}\" is not {bounds_text(s)}. Basalt would refuse to start with it."
+        if isinstance(v, bool):
+            if "words" in s and not any(k in s for k in BOUNDS):
+                continue
+            return f"{s['label']}: {text_of(v)} is not {bounds_text(s)}. Basalt would refuse to start with it."
+        bad = (("above" in s and not v > s["above"]) or ("least" in s and v < s["least"]) or ("most" in s and v > s["most"])
+               or (s.get("whole") and v != int(v)))
+        if bad:
+            return f"{s['label']}: {v:g} is not {bounds_text(s)}. Basalt would refuse to start with it."
     return None
 
 
@@ -188,9 +235,12 @@ def parse(text: str):
 
 def read(path) -> dict:
     """Basalt's config file as the window needs it:
-    {"ok", "problem", "missing", "path", "data", "comments", "indent", "stamp", "models"}.
-    "stamp" changes when the file does; "models" is how many models the file names."""
-    out = {"ok": False, "problem": "", "missing": False, "path": "", "data": None, "comments": False, "indent": 2, "stamp": None, "models": 0}
+    {"ok", "problem", "missing", "path", "data", "comments", "indent", "stamp", "models", "twice", "relaid"}.
+    "stamp" changes when the file does; "models" is how many models the file names; "twice" lists names the file
+    writes twice in one place (the last one counts, for Basalt and here, and a rewrite keeps only that one); "relaid"
+    says that a rewrite would change the file's layout, because it is laid out by hand."""
+    out = {"ok": False, "problem": "", "missing": False, "path": "", "data": None, "comments": False, "indent": 2, "stamp": None, "models": 0,
+           "twice": [], "relaid": False}
     if not path or not str(path).strip():
         out["problem"] = "No config file is chosen."
         return out
@@ -206,9 +256,18 @@ def read(path) -> dict:
         out["problem"] = f"The config file could not be read ({e})."
         return out
     out["stamp"] = (st.st_mtime_ns, st.st_size)
+    twice: list[str] = []
+
+    def pairs(items):
+        seen = set()
+        for key, _value in items:
+            if key in seen and key not in twice and not _secret(str(key)):
+                twice.append(key)
+            seen.add(key)
+        return dict(items)
     try:
         plain, out["comments"] = strip_comments(text)
-        data = json.loads(plain)
+        data = json.loads(plain, object_pairs_hook=pairs)
     except ValueError as e:
         out["problem"] = f"The config file is not valid JSON ({e})."
         return out
@@ -217,7 +276,8 @@ def read(path) -> dict:
             any(k in data and not isinstance(data[k], dict) for k in ("server", "engine")):
         out["problem"] = "The file is not a Basalt config: it needs \"models\", a list with at least one model."
         return out
-    out.update(ok=True, data=data, indent=_indent(text), models=len(data["models"]))
+    out.update(ok=True, data=data, indent=_indent(text), models=len(data["models"]), twice=twice)
+    out["relaid"] = not out["comments"] and json.dumps(data, indent=out["indent"], ensure_ascii=False).strip() != text.strip()
     return out
 
 
@@ -381,6 +441,54 @@ def others(data: dict, settings: list[dict], entry: int = 0) -> dict:
     return out
 
 
+def load_names(user_file: Path | None = None, built_in: Path | None = None) -> dict:
+    """The names Basalt knows, for checking what is typed under "Other settings": {"version", "server", "model",
+    "engine": sets of names}. They come with the settings list ('names', taken from Basalt's own option tables and its
+    engine's own list of flags) and are those of one Basalt version. A newer Basalt may have more: 'basalt_names' in
+    the person's options.json adds names. An empty dict when the list has none: then no name is checked."""
+    try:
+        base = options._read(built_in or default_file()).get("names")
+    except (OSError, ValueError):
+        base = None
+    if not isinstance(base, dict):
+        return {}
+    out = {part: {config_name(str(n)) for n in base.get(part) or []} for part in WHERE}
+    out["version"] = str(base.get("version") or "")
+    user_file = paths.user_options_file() if user_file is None else user_file
+    try:
+        more = options._read(user_file).get("basalt_names") if user_file.exists() else None
+    except (OSError, ValueError):
+        more = None
+    out["added"] = {config_name(str(n)) for n in more} if isinstance(more, list) else set()
+    return out
+
+
+def name_problem(name: str, part: str, names: dict | None) -> str | None:
+    """Why Basalt would refuse this name in this part of its config file, by Basalt's own rules (serve/config.py):
+    a server option only under "server"; a model setting or an engine flag under "engine" or in a model's entry;
+    any other name is not one Basalt has."""
+    if not names or name in names.get("added", ()):
+        return None
+    if part == "server":
+        if name in names["model"]:
+            return f"Other settings: \"{name}\" is a setting of a model, not of the whole server. Write it in the box for every model or for this model."
+        if name in names["server"]:
+            return None
+        if name in names["engine"]:
+            return f"Other settings: \"{name}\" is a setting of the engine, not of the whole server. Write it in the box for every model or for this model."
+    else:
+        if name in names["model"]:
+            return None
+        if name in names["server"]:
+            return f"Other settings: \"{name}\" is a setting of the whole server. Write it in that box."
+        if name in names["engine"]:
+            return None
+    version = f"Basalt {names['version']}" if names.get("version") else "Basalt"
+    return (f"Other settings: {version} has no setting named \"{name}\", and Basalt does not start with a name it does not know. "
+            "Check the spelling. If your Basalt is newer and has it, add the name to \"basalt_names\" in your options.json "
+            "(App tab, Change the settings list).")
+
+
 def other_lines(text: str, part: str, settings: list[dict]) -> dict:
     """{name: value} from the lines of an "other settings" box. ValueError with one plain sentence for a line that is
     not "name = value", a name twice, a name that has a field of its own, or one Basalt takes on its command line only."""
@@ -406,7 +514,22 @@ def other_lines(text: str, part: str, settings: list[dict]) -> dict:
     return out
 
 
-def apply_others(data: dict, settings: list[dict], texts: dict, entry: int = 0) -> tuple[dict, list[str]]:
+def unknown_names(want: dict, have, part: str, known: dict | None, settings: list[dict] = ()) -> None:
+    """ValueError for the first name typed now that Basalt does not take here (`known`, from load_names; without it
+    nothing is checked). A name the file already had is left alone: the launcher did not put it there, and Basalt
+    runs with it or the person knows."""
+    fields = {s["name"]: s["label"] for s in settings}
+    for name in want:
+        if not known or name in have:
+            continue
+        if name in fields and name not in known.get("added", ()):      # in the wrong box, and it has a field
+            raise ValueError(f"Other settings: \"{name}\" has a field of its own, \"{fields[name]}\". Set it there.")
+        why = name_problem(name, part, known)
+        if why:
+            raise ValueError(why)
+
+
+def apply_others(data: dict, settings: list[dict], texts: dict, entry: int = 0, known: dict | None = None) -> tuple[dict, list[str]]:
     """The file's data with the "other settings" boxes put in: {"server" | "engine" | "model": the box's text}. A line
     that is gone takes its setting out of the file. Returns (new data, one phrase per change). ValueError as other_lines."""
     out, said = copy.deepcopy(data), []
@@ -421,6 +544,7 @@ def apply_others(data: dict, settings: list[dict], texts: dict, entry: int = 0) 
                 continue
             section = out.setdefault(part, {})
         have = {config_name(k): k for k in section if config_name(k) not in listed and not _secret(str(k))}
+        unknown_names(want, have, part, known, settings)
         for name, key in have.items():
             if name not in want:
                 said.append(f"{key}: {text_of(section[key])} → taken out")
@@ -454,6 +578,27 @@ def _numbers(raw) -> list | None:
     return out or None
 
 
+def card_unknowns(data: dict, settings: list[dict] = (), entry: int = 0, cards: int | None = None) -> list[str]:
+    """What could not be checked about the card settings because the launcher does not know how many graphics cards
+    this computer has (`cards` is None: the driver's tool is switched off or not there). Plain sentences for the Log;
+    they do not stop a Save."""
+    if cards is not None:
+        return []
+    label = {s["name"]: s["label"] for s in settings}
+    there, gpu = raw_value(data, {"where": "model", "name": "gpu"}, entry)
+    if not there or gpu in ("", None):
+        return []
+    name = f"\"{label.get('gpu', 'gpu')}\""
+    if isinstance(gpu, str) and gpu.strip().lower() == "all":
+        return [f"{name} is \"all\", and the launcher cannot count this computer's graphics cards, so it could not check what the "
+                "other card settings need. With two or more cards Basalt needs to be told what the cards do together; with one it refuses that."]
+    numbers = _numbers(gpu)
+    if numbers and any(isinstance(n, int) and n > 0 for n in numbers):
+        return [f"The launcher cannot count this computer's graphics cards, so it could not check that card {max(n for n in numbers if isinstance(n, int))} "
+                f"of {name} is there. Basalt refuses a card number the computer does not have."]
+    return []
+
+
 def card_problems(data: dict, settings: list[dict] = (), entry: int = 0, cards: int | None = None) -> list[str]:
     """What Basalt's guide (docs/configuration/gpus.md) says Basalt refuses at its start about the card settings of
     this model: plain sentences, none when all is well. `cards` is how many graphics cards this computer has, when
@@ -465,7 +610,7 @@ def card_problems(data: dict, settings: list[dict] = (), entry: int = 0, cards: 
     out, count = [], 1                                       # no card named: Basalt uses card 0 alone
     if gpu is not None:
         if isinstance(gpu, str) and gpu.strip().lower() == "all":
-            count = cards
+            count = cards                                    # not known: what "all" needs cannot be said (card_unknowns says so)
         else:
             numbers = _numbers(gpu)
             if numbers is None or any(not isinstance(n, int) or n < 0 for n in numbers):
@@ -506,6 +651,9 @@ def card_problems(data: dict, settings: list[dict] = (), entry: int = 0, cards: 
 
 
 # ---------- writing the file ----------
+EVERY_MODEL = ", for every model (the file sets it for all models at once)"
+
+
 def _number(s: dict, text: str):
     try:
         n = float(text.replace("_", ""))
@@ -517,7 +665,16 @@ def _number(s: dict, text: str):
 
 
 def to_file(s: dict, value):
-    """A field's value as the file holds it. ValueError with one plain sentence when it cannot be written."""
+    """A field's value as the file holds it. ValueError with one plain sentence when it cannot be written, or when
+    the settings list knows that Basalt would refuse it."""
+    new = _to_file(s, value)
+    why = bound_problem(s, new)
+    if why:
+        raise ValueError(why)
+    return new
+
+
+def _to_file(s: dict, value):
     if s["type"] == "number":
         return int(value)
     text = str(value).strip()
@@ -564,6 +721,7 @@ def apply(data: dict, settings: list[dict], edits: dict, entry: int = 0) -> tupl
     out, so Basalt's own default applies. Returns (new data, one phrase per setting that changed the file).
     ValueError with a plain sentence for a value that cannot be written; then nothing is changed."""
     out, said = copy.deepcopy(data), []
+    several = isinstance(out.get("models"), list) and len(out["models"]) > 1
     for s in settings:
         if s["key"] not in edits:
             continue
@@ -573,13 +731,21 @@ def apply(data: dict, settings: list[dict], edits: dict, entry: int = 0) -> tupl
         held = [(sec, _find(sec, s["name"])) for sec in places]
         held = [(sec, key) for sec, key in held if key is not None]
         before = held[0][0][held[0][1]] if held else None
+        shared = out.get("engine") if several and s["where"] != "server" else None      # the part all models share, when that matters
         if gone:
             if s.get("required"):
                 raise ValueError(f"{s['label']} cannot be empty: Basalt needs it.")
+            if not held:
+                continue
+            if several and held[0][0] is not shared:         # this model's own value goes; what all models share stays, and applies
+                del held[0][0][held[0][1]]
+                rest = held[1][0][held[1][1]] if len(held) > 1 else None
+                said.append(f"{s['label']}: {text_of(before)} → " + (f"{text_of(rest)}, the value all models share" if len(held) > 1
+                                                                      else "Basalt's default") + ", for this model")
+                continue
             for sec, key in held:                            # out of the model entry and out of "engine": else that one would apply
                 del sec[key]
-            if held:
-                said.append(f"{s['label']}: {text_of(before)} → Basalt's default")
+            said.append(f"{s['label']}: {text_of(before)} → Basalt's default" + (EVERY_MODEL if shared is not None else ""))
             continue
         new = to_file(s, value)
         if held:
@@ -587,16 +753,17 @@ def apply(data: dict, settings: list[dict], edits: dict, entry: int = 0) -> tupl
             if shown(s, True, sec[key]) == shown(s, True, new):
                 continue                                     # the same value, written another way: left as it is
             sec[key] = new
-            said.append(f"{s['label']}: {text_of(before)} → {text_of(new)}")
+            said.append(f"{s['label']}: {text_of(before)} → {text_of(new)}"
+                        + (EVERY_MODEL if sec is shared else ", for this model" if several and s["where"] != "server" else ""))
             continue
         if s["where"] == "server":
             sec = out.setdefault("server", {})
-        elif s["where"] == "model":
+        elif s["where"] == "model" or several:               # several models: a new value is this model's own, so models can differ
             sec = _entry(out, entry)
         else:
             sec = out.setdefault("engine", {})
         sec[s["name"]] = new
-        said.append(f"{s['label']}: Basalt's default → {text_of(new)}")
+        said.append(f"{s['label']}: Basalt's default → {text_of(new)}" + (", for this model" if several and s["where"] != "server" else ""))
     return out, said
 
 
@@ -650,14 +817,14 @@ def write(path, data: dict, indent=2, now: float | None = None) -> Path:
 
 
 def save(path, settings: list[dict], edits: dict, now: float | None = None, entry: int = 0, other: dict | None = None,
-         cards: int | None = None) -> dict:
+         cards: int | None = None, known: dict | None = None) -> dict:
     """Reads the file as it is now, puts the edited settings in and writes it. `entry` is the model the edits are
     for, `other` the "other settings" boxes that were changed ({"server" | "engine" | "model": text}), `cards` how
     many graphics cards this computer has, when known.
     Returns {"ok", "problem", "changes": [phrases], "copy": the copy made of the old file or None}.
     Nothing is written when nothing would change, when a value cannot be written, when a card setting was changed to
     something Basalt refuses at its start, or when the file holds // comments (a rewrite would lose them)."""
-    out = {"ok": False, "problem": "", "changes": [], "copy": None}
+    out = {"ok": False, "problem": "", "changes": [], "copy": None, "unchecked": []}
     conf = read(path)
     if not conf["ok"]:
         out["problem"] = conf["problem"]
@@ -667,7 +834,7 @@ def save(path, settings: list[dict], edits: dict, now: float | None = None, entr
         return out
     try:
         data, changes = apply(conf["data"], settings, edits, entry)
-        data, more = apply_others(data, settings, other or {}, entry)
+        data, more = apply_others(data, settings, other or {}, entry, known)
     except ValueError as e:
         out["problem"] = str(e)
         return out
@@ -679,6 +846,7 @@ def save(path, settings: list[dict], edits: dict, now: float | None = None, entr
     if wrong and wrong != card_problems(conf["data"], settings, entry, cards):
         out["problem"] = "Basalt would refuse to start with these card settings. " + " ".join(wrong)
         return out
+    unknown = [u for u in card_unknowns(data, settings, entry, cards) if u not in card_unknowns(conf["data"], settings, entry, cards)]
     if conf["comments"]:
         out["problem"] = ("The config file holds // comments, and writing it from here would lose them. Change it in an editor, "
                           "or take the comments out and press Save again.")
@@ -688,7 +856,7 @@ def save(path, settings: list[dict], edits: dict, now: float | None = None, entr
     except (OSError, ValueError) as e:
         out["problem"] = f"The config file could not be written ({e})."
         return out
-    out.update(ok=True, changes=changes)
+    out.update(ok=True, changes=changes, unchecked=unknown)
     return out
 
 

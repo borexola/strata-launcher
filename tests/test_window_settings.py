@@ -168,7 +168,8 @@ def test_a_file_basalt_would_refuse_is_named_above_the_settings(basalt_file):
     win = open_window()
     try:
         note = win.settings_note.text()
-        assert "Basalt would refuse to start with the file as it is." in note and "no model runs" in note and "names one card" in note
+        assert note.count("Basalt would refuse to start with the file as it is:") == 1 and "no model runs" in note and "names one card" in note
+        assert note.count("<br>– ") == 3                     # said once, then a line for each of the three faults
         assert "a value its field here cannot show" in note and "2048.5" in note
         mode = win.bfields["gpu_mode"][1]
         assert win.get_field("gpu_mode", win.bfields) == "tensor" and "from the file" in mode.currentText()
@@ -225,7 +226,8 @@ def test_strata_has_every_launch_setting_and_start_names_what_strata_would_refus
         win.set_field("set", "prefill=65536 kv-resident=40960")
         text = win.preview.text() if hasattr(win.preview, "text") else win.preview.toPlainText()
         assert "--parallel 48" in text and "--effort xhigh" in text and "--set prefill=65536 --set kv-resident=40960" in text
-        assert "effort" in shown(win, win.rows) or True     # shown from the next look at the list on
+        win.refresh_settings_shown()
+        assert "effort" in shown(win, win.rows)              # a rarely needed setting that now has a value is shown
     finally:
         close(win)
 
@@ -245,5 +247,110 @@ def test_a_setting_for_one_start_goes_off_again_after_a_start_that_worked(basalt
         saved = config.load(fake_env["cfg_dir"] / "config.json")[0]["values"]
         assert win.get_field("new_key") is False and saved["new_key"] is False and saved["deterministic"] is True
         assert said(win, "\"Make a new API key at the next start\" was for this one start and is off again.")
+    finally:
+        close(win)
+
+
+# ---------- second review: what Basalt would refuse, several models, a narrow window ----------
+def test_a_value_or_a_name_basalt_would_refuse_is_not_written_from_the_window(basalt_file):
+    conf = basalt_file()
+    first = conf.read_text(encoding="utf-8")
+    win = open_window()
+    try:
+        win.sw_all.setChecked(True)
+        win.set_field("top_p", "2", win.bfields)
+        win.btn_save.click()
+        assert said(win, "Top-p: 2 is not a number above 0 and at most 1. Basalt would refuse to start with it.", "warn")
+        assert conf.read_text(encoding="utf-8") == first and win.dirty and basaltconf.backups(conf) == []
+        win.set_field("top_p", "0.9", win.bfields)
+        win.bother["engine"].setPlainText("no-such-flag = 1")
+        win.btn_save.click()
+        assert said(win, "Basalt 0.7.3 has no setting named \"no-such-flag\"", "warn") and conf.read_text(encoding="utf-8") == first
+        win.bother["engine"].setPlainText("gap-warnings = true")
+        win.btn_save.click()
+        data = json.loads(conf.read_text(encoding="utf-8"))
+        assert data["models"][0]["top-p"] == 0.9 and data["engine"]["gap-warnings"] is True and not win.dirty
+    finally:
+        close(win)
+
+
+def test_with_the_cards_not_counted_the_log_says_what_was_not_checked(basalt_file):
+    conf = basalt_file()                                     # the driver's tool is switched off in these settings: no card count
+    win = open_window()
+    try:
+        assert win.card_count() is None
+        win.sw_all.setChecked(True)
+        win.set_field("gpu", "0,5", win.bfields)
+        win.set_basalt_field("gpu_mode", "peer")
+        win.btn_save.click()
+        assert json.loads(conf.read_text(encoding="utf-8"))["models"][0]["gpu"] == "0,5"
+        assert said(win, "could not check that card 5", "warn")
+    finally:
+        close(win)
+
+
+def test_several_models_the_log_says_whom_a_change_is_for(basalt_file):
+    conf = basalt_file({"version": 2, "engine": {"max-context": 65536, "kv": "int8"},
+                        "models": [{"model": "models/demo.basalt", "kv": "fp16"}, {"model": "models/other.basalt"}]})
+    win = open_window()
+    try:
+        assert "written for that model alone" in win.settings_note.text()
+        win.sw_all.setChecked(True)
+        win.set_basalt_field("kv", "")
+        win.set_field("context", "32768", win.bfields)
+        win.btn_save.click()
+        assert said(win, "fp16 → int8, the value all models share, for this model")
+        assert said(win, "65536 → 32768, for every model (the file sets it for all models at once)")
+        data = json.loads(conf.read_text(encoding="utf-8"))
+        assert data["engine"] == {"max-context": 32768, "kv": "int8"} and data["models"][0] == {"model": "models/demo.basalt"}
+    finally:
+        close(win)
+
+
+def test_a_long_drive_name_does_not_widen_the_page_in_a_small_window(basalt_file):
+    """The smallest window the launcher takes (640x520): the Performance page stays as wide as the window, so nothing is
+    cut off at the right, and the tiles go into rows of two. A drive's long name takes a second line instead."""
+    from PySide6.QtWidgets import QScrollArea
+
+    from strata_launcher.ui.widgets import Meter, TileGrid
+    from strata_launcher.ui.window import TABS
+    basalt_file()
+    win = open_window()
+    try:
+        cards = [{"index": i, "name": "Example 16GB", "used": 9000.0, "total": 16384.0, "util": 40.0, "temp": 60.0, "power": 120.0} for i in (0, 1)]
+        sample = {"cpu_pct": 10.0, "ram_total": 64.0, "ram_avail": 30.0, "swap_total": 8.0, "swap_free": 8.0,
+                  "drives": [{"id": "d0", "model": "Example Datacenter NVMe Solid State Drive With Heatsink 4TB", "temp": 47.0, "hottest": 55.0,
+                              "warn": 84.0, "crit": 88.0, "holds_model": True}]}
+        win.refresh_hardware(sample, cards)
+        win.tabs.setCurrentIndex(TABS.index("performance"))
+        win.resize(640, 520)
+        pump(lambda: False, 0.6)
+        page = win.tabs.currentWidget()
+        area = page if isinstance(page, QScrollArea) else page.findChild(QScrollArea)
+        assert area.widget().width() <= area.viewport().width(), (area.widget().width(), area.viewport().width())
+        titles = [m.title.text() for m in area.widget().findChildren(Meter)]
+        assert "Card 0 · Example 16GB memory" in titles and "Card 1 · Example 16GB memory" in titles      # same make: told apart by number
+        assert any(t.endswith("4TB temperature (holds the model)") for t in titles)
+        grids = area.widget().findChildren(TileGrid)
+        assert grids and all(g.now <= 2 or g.need(g.now) <= g.width() for g in grids)
+        assert win.bother["engine"].objectName() == "typed"  # the boxes one types other settings into have a frame like other fields
+    finally:
+        close(win)
+
+
+def test_the_window_says_when_a_save_would_change_more_than_the_value(basalt_file):
+    """First review, point 11: a file laid out by hand is written in the plain layout, and a name written twice keeps
+    only its last value. Both were silent."""
+    conf = basalt_file()
+    win = open_window()
+    try:
+        assert "laid out by hand" not in win.settings_note.text() and "twice" not in win.settings_note.text()      # written by the launcher's own writer
+        conf.write_text('{"version": 2, "models": [{"model": "models/demo.basalt",   "alias": "demo"}],\n "engine": {"max-context": 65536}}\n', encoding="utf-8")
+        win.load_basalt_values(force=True)
+        assert "The file is laid out by hand." in win.settings_note.text()
+        conf.write_text('{"version": 2, "models": [{"model": "models/demo.basalt"}], "engine": {"max-context": 4096, "kv": "int8", "max-context": 65536}}', encoding="utf-8")
+        win.load_basalt_values(force=True)
+        note = win.settings_note.text()
+        assert 'writes "max-context" twice' in note and "keeps only that one" in note and win.get_field("context", win.bfields) == "65536"
     finally:
         close(win)

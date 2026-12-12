@@ -238,8 +238,10 @@ class Row(QWidget):
         col.setSpacing(2)
         self.title = label(title, "rowTitle", wrap=True)
         self.help = label(help_text, "help", wrap=True)
+        col.addStretch(1)                                    # beside a tall control the title and its help stay together
         col.addWidget(self.title)
         col.addWidget(self.help)
+        col.addStretch(1)
         self.help.setVisible(bool(help_text))
         lay.addLayout(col, 1)
         if control is not None:
@@ -346,7 +348,7 @@ class Meter(QWidget):
         lay.setSpacing(14)
         col = QVBoxLayout()
         col.setSpacing(1)
-        self.title = label(title, "rowTitle")
+        self.title = label(title, "rowTitle", wrap=True)     # a long name (a drive's) goes onto a second line; it never widens the page
         self.note = label("", "help", wrap=True)
         self.note.setVisible(False)
         col.addWidget(self.title)

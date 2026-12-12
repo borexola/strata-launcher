@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import os
 import sys
 
 from . import APP_NAME, __version__, basalt, command, config, options, paths, serverctl, strata
@@ -22,6 +23,8 @@ def parser() -> argparse.ArgumentParser:
     p.add_argument("--selftest", action="store_true",
                    help="open the window, press its real buttons against a stand-in for Strata and count threads and programs")
     p.add_argument("--selftest-seconds", type=float, default=6.0, help=argparse.SUPPRESS)
+    p.add_argument("--my-settings", action="store_true",
+                   help="when run from a source tree: use your real settings folder instead of the tree's .dev-settings")
     return p
 
 
@@ -73,6 +76,14 @@ def main(argv=None) -> int:
     if args.version:
         print(f"{APP_NAME} {__version__}")
         return 0
+    if args.selftest and not os.environ.get("STRATA_LAUNCHER_CONFIG_DIR"):
+        from . import selftest
+        print(selftest.NEEDS_OWN_FOLDER)                     # never on a settings folder nobody named, not even the source tree's
+        return 2
+    kept = paths.keep_development_runs_apart(args.my_settings)
+    if kept:
+        print(f"This is a run from the source tree, so it keeps its settings in {kept} and leaves your real settings alone. "
+              "Add --my-settings to use your real settings.", file=sys.stderr)
     if args.print_command or args.start or args.stop or args.status:
         cfg, opts = _saved()
         if cfg.get("server") == "basalt":

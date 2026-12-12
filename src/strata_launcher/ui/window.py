@@ -52,7 +52,7 @@ from .. import (
     strata,
     updates,
 )
-from ..metrics import cards, link_speeds, live_state, memory_picture, model_parts, plural
+from ..metrics import cards, link_speeds, live_state, memory_picture, model_parts, plural, strata_cards_used
 from ..proc import Busy, Runner, batch_problem, own_scope, popen, redact
 from ..sampler import GpuWatch, Sampler, http_json
 from . import theme
@@ -112,6 +112,7 @@ class MainWindow(QMainWindow):
         self.unit_seen: dict = {}                            # what Basalt's systemd service last told: {"unit", "read", "keys"}
         self.unit_asked = ("", 0.0)                          # (the service asked about last, when)
         self.bopts, basalt_problems = basaltconf.load_settings()     # the settings the Settings tab shows for Basalt
+        self.bnames = basaltconf.load_names()                        # the names Basalt knows, for what is typed under "Other settings"
         self.bfile: dict = {}                                # Basalt's config file as the Settings tab last read it
         self.bloaded: dict = {}                              # {key: the value each Basalt field got from that file}
         self.bentry = 0                                      # which model of Basalt's config file the Settings tab shows
@@ -332,6 +333,7 @@ class MainWindow(QMainWindow):
                                   ("engine", "For every model", "They go into the file's \"engine\" part, which all its models share."),
                                   ("model", "For this model only", "They go into the model's own entry.")):
             box = QPlainTextEdit()
+            box.setObjectName("typed")                       # framed like every other field one types into
             box.setFixedHeight(84)
             box.setPlaceholderText("name = value")
             box.setTabChangesFocus(True)
@@ -501,7 +503,7 @@ class MainWindow(QMainWindow):
         font.setStyleHint(font.StyleHint.Monospace)
         self.log_view.setFont(font)
         self.log_view.document().setDocumentMargin(12)
-        self.legend = label("", "caption", rich=True)
+        self.legend = label("", "caption", rich=True, wrap=True)       # in a narrow window it takes two lines and leaves the switches whole
         self.chk_live = QCheckBox("Live speed")
         self.chk_live.setToolTip("While the model writes, add a line with the current speed every 5 seconds")
         self.chk_details = QCheckBox("Engine details")
@@ -940,12 +942,13 @@ class MainWindow(QMainWindow):
         model_dir = src.get("data_dir") or (src.get("model_path") if src.get("kind") == "files" else "") or None
         self.sampler.set_target(self.url(), dict(self.cfg), self.cfg.get("engine_log") or None, model_dir)
 
-    def say(self, line: str, kind: str = "launcher"):
-        """A message from the launcher: in the Log tab with the time, in its own log file, and under the status."""
+    def say(self, line: str, kind: str = "launcher", under: str | None = None):
+        """A message from the launcher: in the Log tab with the time, in its own log file, and under the status.
+        `under`: what stands under the status when the status itself already says part of the message."""
         line = redact(line)
         self.file_log(f"[{kind}] {line}")
         self.log_add([(kind, f"{time.strftime('%H:%M:%S')}  {line}")])
-        self.last_line.setText(line)
+        self.last_line.setText(line if under is None else redact(under))
         self.last_line.setVisible(True)
 
     def say_from_thread(self, line: str, kind: str = "launcher"):
@@ -973,7 +976,8 @@ class MainWindow(QMainWindow):
         for w in self.findChildren(Switch):
             w.colours = c
             w.update()
-        self.legend.setText("&nbsp;&nbsp;&nbsp;".join(f'<span style="color:{c[k]}">■</span> {n}' for k, n in (
+        # a line may break between two entries, never between a colour and its word
+        self.legend.setText("&nbsp;&nbsp; ".join(f'<span style="color:{c[k]}">■</span>&nbsp;{n.replace(" ", "&nbsp;")}' for k, n in (
             ("launcher", "launcher"), ("answer", "answers"), ("live", "live speed"), ("key", "facts"), ("warn", "warnings"), ("error", "errors"))))
         self.formats = {}
         for k in LOG_KINDS:
@@ -1176,6 +1180,13 @@ class MainWindow(QMainWindow):
         return {part: box.toPlainText() for part, box in self.bother.items()
                 if tidy(box.toPlainText()) != tidy(self.bother_loaded.get(part, ""))}
 
+    def strata_cards(self) -> list[int] | None:
+        """The cards the launcher's Strata settings name, for the memory bars; None when they name none."""
+        if self.server_buttons["basalt"].isChecked():
+            return None
+        values = self.cfg.get("values") or {}                # the saved settings: what Start and Restart use
+        return strata_cards_used(values.get("gpu"), values.get("gpu_roles"))
+
     def card_count(self) -> int | None:
         """How many graphics cards the driver's tool lists on this computer; None while that is not known."""
         return len([g for g in self.sample.get("gpus") or [] if g.get("total")]) or None
@@ -1223,6 +1234,7 @@ class MainWindow(QMainWindow):
             self.loading = was
         self.bfile = {"seen": seen, "path": conf["path"], "ok": conf["ok"], "problem": conf["problem"], "comments": conf["comments"],
                       "models": conf["models"], "mtime": conf["stamp"][0] / 1e9 if conf["stamp"] else None,
+                      "twice": conf["twice"], "relaid": conf["relaid"],
                       "odd": basaltconf.not_shown(conf["data"], self.bopts, entry) if conf["ok"] else [],
                       "cards": basaltconf.card_problems(conf["data"], self.bopts, entry, self.card_count()) if conf["ok"] else [],
                       "copies": len(basaltconf.backups(Path(conf["path"]))) if conf["path"] else 0}
@@ -1283,12 +1295,20 @@ class MainWindow(QMainWindow):
             bits.append((f"These are the settings in Basalt's config file, {paths.short(f['path'])}. Save writes your changes into that file "
                          "and keeps a copy of the file as it was. Basalt reads the file when it starts.", False))
             if f["models"] > 1:
-                bits.append((f"The file names {f['models']} models. A model's own settings are shown for the model chosen below; "
-                             "a setting the file gives all models at once changes for all of them.", False))
+                bits.append((f"The file names {f['models']} models. The settings shown are those of the model chosen below. A new value is "
+                             "written for that model alone; a value the file gives all models at once changes for all of them, "
+                             "and the Log says so.", False))
             if f["comments"]:
                 bits.append(("The file holds // comments, which a rewrite would lose, so Save does not write it. Change it in an editor.", True))
-            for sentence in f.get("cards") or []:
-                bits.append((f"Basalt would refuse to start with the file as it is. {sentence}", True))
+            elif f.get("twice"):
+                names = ", ".join(f'"{n}"' for n in f["twice"])
+                bits.append((f"The file writes {names} twice in one place. The last one counts, for Basalt and here, and a Save from here "
+                             "keeps only that one.", True))
+            elif f.get("relaid"):
+                bits.append(("The file is laid out by hand. A Save from here keeps every value and writes the file in the plain layout, one "
+                             "setting on each line.", False))
+            if f.get("cards"):                               # said once, then one line for each thing that is wrong
+                bits.append(("Basalt would refuse to start with the file as it is:" + "".join(f"\n– {sentence}" for sentence in f["cards"]), True))
             if f.get("odd"):
                 bits.append(("The file gives " + ", ".join(f["odd"]) + " a value its field here cannot show. It stays in the file as it is "
                              "unless you change the field.", True))
@@ -1302,7 +1322,10 @@ class MainWindow(QMainWindow):
         if self.moved_from:
             bits.append((f"Basalt still serves on port {serverctl.port_of(self.moved_from)} until it is restarted.", True))
         warn = self.colours["warn"]
-        text = " ".join(f'<span style="color:{warn}">{html.escape(s, quote=False)}</span>' if bad else html.escape(s, quote=False) for s, bad in bits)
+        lines = lambda s: html.escape(s, quote=False).replace("\n", "<br>")
+        text = ""
+        for i, (s, bad) in enumerate(bits):                  # after a list of lines the next sentence starts on a line of its own
+            text += ("" if not i else "<br>" if "\n" in bits[i - 1][0] else " ") + (f'<span style="color:{warn}">{lines(s)}</span>' if bad else lines(s))
         if text != self.settings_note.text():
             self.settings_note.setText(text)
 
@@ -1313,7 +1336,7 @@ class MainWindow(QMainWindow):
             return True
         path = self.bfile["seen"][0]
         old_url = self.url()
-        result = basaltconf.save(path, self.bopts, edits, entry=self.bentry, other=other, cards=self.card_count())
+        result = basaltconf.save(path, self.bopts, edits, entry=self.bentry, other=other, cards=self.card_count(), known=self.bnames)
         if not result["ok"]:
             self.say(f"Basalt's settings were not saved; its config file is as it was. {result['problem']}", "warn")
             return False
@@ -1321,6 +1344,8 @@ class MainWindow(QMainWindow):
             self.basalt_written = True
             self.say(f"Wrote Basalt's config file {paths.short(path)}: " + "; ".join(result["changes"]) +
                      f". The file as it was is kept beside it as {result['copy'].name}; \"Put the file back as it was\" on the Settings tab brings it back.")
+            for sentence in result.get("unchecked") or []:   # written, but not everything about it could be checked
+                self.say(sentence, "warn")
             new_url = serverctl.url_for(self.collect(), self.opts)
             if new_url != old_url and self.held(old_url) == "basalt":
                 self.moved_from = old_url
@@ -2127,8 +2152,8 @@ class MainWindow(QMainWindow):
         held = self.held(url)
         if self.was_ready and state["kind"] == "unloaded" and not self.busy:
             self.was_ready = False                           # the server still answers, but its model is gone
-            self.say(f"{self.server_name(held)}'s engine ended, so its model is no longer loaded. "    # the header says the rest
-                     f"{self.server_name(held)}'s messages on the Log tab may say why.", "error")
+            why = f"{self.server_name(held)}'s messages on the Log tab may say why its engine ended."
+            self.say(f"{self.server_name(held)}'s engine ended, so its model is no longer loaded. {why}", "error", under=why)    # the status says the rest
         if state["kind"] in ("idle", "busy") and not self.busy and s.get("at", 0) > self.stopped_at:
             if not self.was_ready and held == "basalt":
                 self.ask_unit()                              # a Basalt that just came up may have been started with other files
@@ -2299,7 +2324,7 @@ class MainWindow(QMainWindow):
     def refresh_memory(self, s: dict):
         c = self.colours
         seen = set()
-        for name, total, segs in memory_picture(s, s.get("run")):
+        for name, total, segs in memory_picture(s, s.get("run"), self.strata_cards()):
             seen.add(name)
             if name not in self.mem_bars:
                 title, bar, legend = label("", "rowTitle"), SegmentBar(), label("", "caption", wrap=True, rich=True)
@@ -2321,6 +2346,8 @@ class MainWindow(QMainWindow):
 
     def meter(self, key: str, title: str, order: tuple = (9,)) -> Meter:
         """The hardware row with this key. A new row is put in its place: cards first, then processor, RAM, swap, drives."""
+        if key in self.hw_rows and self.hw_rows[key].title.text() != title:
+            self.hw_rows[key].title.setText(title)           # a second card of the same make turned up: both get their number
         if key not in self.hw_rows:
             self.hw_rows[key] = Meter(title)
             self.hw_order[key] = order
@@ -2339,11 +2366,12 @@ class MainWindow(QMainWindow):
 
     def refresh_hardware(self, s: dict, gpus: list):
         for g in gpus:
+            name = f"Card {g['index']} · {g['name']}" if len(gpus) > 1 else g["name"]      # as the memory bars name them
             if g.get("used") is not None:
-                self.meter(f"gpu{g['index']}m", f"{g['name']} memory", (0, g["index"], 0)).set(g["used"] / g["total"], f"{g['used'] / 1024:.1f} of {g['total'] / 1024:.1f} GiB")
+                self.meter(f"gpu{g['index']}m", f"{name} memory", (0, g["index"], 0)).set(g["used"] / g["total"], f"{g['used'] / 1024:.1f} of {g['total'] / 1024:.1f} GiB")
             extra = [f"{g['temp']:.0f} °C" if g.get("temp") is not None else "", f"{g['power']:.0f} W" if g.get("power") is not None else ""]
             if g.get("util") is not None:
-                self.meter(f"gpu{g['index']}u", f"{g['name']} load", (0, g["index"], 1)).set(g["util"] / 100.0, f"{g['util']:.0f}%", "  ·  ".join(x for x in extra if x))
+                self.meter(f"gpu{g['index']}u", f"{name} load", (0, g["index"], 1)).set(g["util"] / 100.0, f"{g['util']:.0f}%", "  ·  ".join(x for x in extra if x))
         if s.get("cpu_pct") is not None:
             name = ((s.get("metrics") or {}).get("hardware_static") or {}).get("cpu_name")
             self.meter("cpu", "Processor load", (1,)).set(s["cpu_pct"] / 100.0, f"{s['cpu_pct']:.0f}%", str(name) if name else None)

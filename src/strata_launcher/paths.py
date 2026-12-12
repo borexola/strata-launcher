@@ -41,6 +41,31 @@ def state_dir(env: dict | None = None, platform: str | None = None) -> Path:
     return Path(base) / APP_ID
 
 
+DEV_SETTINGS = ".dev-settings"
+
+
+def source_checkout() -> Path | None:
+    """The top folder of the source tree this program runs from, or None when it runs installed or packaged.
+    A source tree has the package in src/ beside pyproject.toml; an installed copy sits in site-packages."""
+    if getattr(sys, "frozen", False):
+        return None
+    root = Path(__file__).resolve().parent.parent.parent
+    return root if (root / "pyproject.toml").is_file() and (root / "src" / Path(__file__).resolve().parent.name).is_dir() else None
+
+
+def keep_development_runs_apart(own_settings: bool = False, env=None, checkout: Path | None = None) -> Path | None:
+    """A run from a source tree keeps its settings in the tree's own .dev-settings folder, not in the person's real
+    settings folder: trying out a change must not rewrite the settings of the launcher they use every day. (Closing
+    the window alone saves its size.) `own_settings` (the --my-settings option) and STRATA_LAUNCHER_CONFIG_DIR both
+    say which folder is wanted, and are followed. Returns the folder it chose, or None when it changed nothing."""
+    env = os.environ if env is None else env
+    checkout = source_checkout() if checkout is None else checkout
+    if own_settings or env.get("STRATA_LAUNCHER_CONFIG_DIR") or not checkout:
+        return None
+    env["STRATA_LAUNCHER_CONFIG_DIR"] = str(checkout / DEV_SETTINGS)
+    return checkout / DEV_SETTINGS
+
+
 def config_file(env: dict | None = None, platform: str | None = None) -> Path:
     return config_dir(env, platform) / "config.json"
 

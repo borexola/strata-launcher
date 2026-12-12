@@ -17,7 +17,9 @@ Nothing in this file is specific to one computer. Paths are the launcher's defau
 | Start at sign-in | `~/.config/autostart/strata-launcher.desktop` | a `Run` entry in the registry |
 
 `STRATA_LAUNCHER_CONFIG_DIR=FOLDER` makes the launcher use another settings folder (its log then goes to
-`FOLDER/logs`). Use it for every try-out, so your real settings are never touched.
+`FOLDER/logs`). Use it for every try-out, so your real settings are never touched. A run from the source tree
+(`python -m strata_launcher`) does this by itself: it uses `.dev-settings/` in the tree unless `--my-settings` is given.
+The installed program always uses the real folder above.
 
 Basalt's settings are not in the launcher's files. They are in Basalt's own config file, the one its service or
 command names. The launcher writes that file only when you press Save or Start with a Basalt setting changed, and
@@ -69,7 +71,8 @@ packaging\windows\build.ps1                                   # out\StrataLaunch
 packaging\windows\test-installer.ps1 -Msi out\StrataLauncher-<version>-x64.msi
 ```
 
-The packaged program must pass the self-test too (`out/dist/strata-launcher/strata-launcher --selftest`): it proves
+The packaged program must pass the self-test too (`STRATA_LAUNCHER_CONFIG_DIR=FOLDER
+out/dist/strata-launcher/strata-launcher --selftest`, with a demo folder as above): it proves
 that the data files (`default_options.json`, `basalt_options.json`, the icon) were packed with it.
 
 CI (GitHub Actions) runs lint and tests on Linux and Windows, builds the Windows installer, installs, self-tests,
@@ -174,9 +177,67 @@ is using without asking first.
 - **Stand-ins left running.** A test or self-test that was killed half-way can leave a stand-in server behind:
   `pgrep -af 'fake_basalt|fake_strata'`. End only the ones you started.
 
+- **Test runs that rewrote the real settings file.** Until 2026-12-11 every run of the whole test suite rewrote
+  `config.json` in the real settings folder: the saved window size became the test window's (760×740), the Log tab's
+  three switches were reset, and names the running build did not know yet were added. Cause: a window saves its
+  settings file when it closes; some tests left a window open, and it was closed after the test's own settings folder
+  was taken away, so it saved to the real one. The fault was older than that day's work. Since then the test run has a
+  home and settings folders of its own from its first line (`tests/conftest.py`), the self-test refuses to run
+  without `STRATA_LAUNCHER_CONFIG_DIR`, and a run from the source tree uses `.dev-settings/`. If the window opens at
+  an odd size after old test runs: resize it once; the launcher saves the size when it closes.
+- **The self-test and the real start-at-sign-in entry.** Until 2026-12-11 the self-test switched the person's real
+  entry on or off and put it back a moment later, byte for byte. Ended half-way it would have left it changed. It now
+  switches an entry of its own: a file inside its settings folder on Linux, a Run value named
+  "Strata Launcher self-test" on Windows, which it removes again.
+
 ## Log
 
 Newest first. One entry per piece of work: what changed, how it was checked, what was not checked.
+
+### 2026-12-11: after the second review (branch `basalt-settings-tab`, not merged)
+
+Committed on the branch on 2026-12-11 as one commit ("After the second review: ..."). Local only: not pushed, no
+pull request, not installed anywhere.
+
+A second review of the commit below found one fault outside the code under review and nine in it. What changed:
+
+- **Test runs no longer touch the real settings.** See Pitfalls, "Test runs that rewrote the real settings file".
+  The test run has folders of its own, the self-test needs `STRATA_LAUNCHER_CONFIG_DIR`, a run from the source tree
+  uses `.dev-settings/`. `tests/test_no_real_settings.py` proves it. The self-test no longer switches the real
+  start-at-sign-in entry either (Pitfalls).
+- **A Basalt value Basalt would refuse is not written.** Top-p, temperature, seed, answer room and 16 more have
+  Basalt's own limits in the settings list. A name typed under **Other settings** that Basalt 0.7.3 does not have, or
+  has in another part of the config, is refused with a sentence that says where it belongs.
+- **Several models in one config.** A new value is written for the chosen model alone. Emptying a field removes that
+  model's own value, not the one all models share. The Log says "for this model" or "for every model".
+- **Card count not known** (no driver tool): what needs the count is not checked, and the Log says what was not.
+- **Strata on several cards.** Strata's engine counts the cards in an order of its own, so its figures cannot be put
+  on a card of the driver's numbering without guessing. The model is drawn on a card only when the settings name one
+  card; otherwise the bars say that the model's share is not known. Before, card 0 was taken for the main card, which
+  was wrong with roles such as `1=main,0=helper`. Basalt is not affected: it reports every card under its number.
+- **The window.** At 640×520 the Performance page is no longer cut off (a drive's long name wraps). The boxes of
+  **Other settings** have a frame. Cards of the same make carry their number under "Hardware now". A file Basalt would
+  refuse lists its faults one on a line. "Model not loaded" no longer says it twice. The note above Basalt's settings
+  says when a Save would re-lay a hand-made file or drop a name the file writes twice.
+- **A Basalt start and stop test that also runs on Windows** (`tests/test_window_basalt_command.py`). It has run on
+  Linux only so far.
+
+- Checked on Linux, one graphics card: 241 tests pass (3 minutes, in a private network) and lint is clean. The whole
+  suite was also run with a stand-in home that held a marker settings file and a marker start-at-sign-in entry: both
+  were unchanged afterwards, byte for byte and by time stamp, and no file was added. The self-test passes with the
+  stand-in Strata, the stand-in Basalt by command and the stand-in Basalt as a service, each ending with 0 helper
+  programs running; without a settings folder it refuses. The launcher's verdict on 340 values of the 20 settings
+  with limits was compared with Basalt 0.7.3's own config reader (used as a library; no server, no model): the same
+  verdict on all 340, and the three lists of names are the same as Basalt's own. The width of every tab was measured
+  at 640×520: Performance is as wide as the window (it was 141 points too wide); Setup and App are 7 and 3 points too
+  wide, as before. New pictures of the changed parts were looked at by eye.
+- Not checked: anything on Windows (the new start and stop test for Basalt has run on Linux only; the question
+  whether Strata's own `strata.cmd` hands on words with a comma or an equals sign needs a Windows PC with Strata);
+  a PC with two or more real cards; Save, Start, Restart and Stop against a real Basalt or Strata; values of the
+  engine's own settings, which only the engine checks when it starts; the packaged program.
+- Left as it is: Basalt stopped by command on Windows is ended at once (the Log says so). The lists of the servers'
+  settings and names are made by hand for one version of each server.
+
 
 ### 2026-12-11: every setting of both servers, several graphics cards, Windows (branch `basalt-settings-tab`, not merged)
 

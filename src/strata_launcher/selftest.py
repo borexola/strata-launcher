@@ -18,7 +18,7 @@ import time
 
 import psutil
 
-from . import basalt, command, paths
+from . import autostart, basalt, command, paths
 from .metrics import live_state
 from .proc import Runner
 
@@ -28,6 +28,11 @@ MOST_STARTED = 22                # every program the whole test may start, count
 # the launcher at once. (One strata command is several processes on Windows: cmd, a console host, Python twice.)
 MOST_THREADS = 40
 MOST_CHILDREN = 40
+
+
+NEEDS_OWN_FOLDER = ("selftest: REFUSED: the self-test presses Save and closes the window, and both write the settings file. It runs only "
+                    "with a settings folder of its own: set STRATA_LAUNCHER_CONFIG_DIR to a scratch folder "
+                    "(tools/make_demo_config.py writes one).")
 
 
 def run(seconds: float = 6.0) -> int:
@@ -51,7 +56,15 @@ def run(seconds: float = 6.0) -> int:
         except OSError:
             pass
 
+    if not os.environ.get("STRATA_LAUNCHER_CONFIG_DIR"):
+        print(NEEDS_OWN_FOLDER, flush=True)                  # before any window opens and before anything is written
+        return 2
     app, win = ui_app.create([sys.argv[0]], single=False)
+    win.autostart = autostart.for_selftest(paths.config_dir())     # the sign-in switch is tried on an entry of the self-test's own
+    win.loading = True
+    win.sw_login.setChecked(win.autostart.is_enabled())
+    win.loading = False
+    win.refresh_login_rows()
     cfg = win.cfg
     on_basalt = cfg.get("server") == "basalt"
     if on_basalt:
@@ -177,7 +190,7 @@ def run(seconds: float = 6.0) -> int:
             step("stopping")
         elif s == "stopping" and win.busy is None and not up and age > 1:
             out(f"stopped after {age:.1f} s | {counts()}")
-            saved = win.autostart.snapshot()                             # the person's own entry, byte for byte
+            saved = win.autostart.snapshot()                             # the entry as it is, byte for byte (the self-test's own: for_selftest)
             state["login_was"] = win.autostart.is_enabled()
             win.sw_login.setChecked(not state["login_was"])
             on_now = win.autostart.is_enabled()

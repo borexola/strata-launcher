@@ -1,12 +1,30 @@
+import atexit
 import json
 import os
+import shutil
 import socket
 import sys
+import tempfile
 from pathlib import Path
 
 import pytest
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+
+# The whole test run lives in a home folder of its own, set before anything of the launcher is loaded. Each test also
+# gets its own settings folder (fake_env), but that one is taken away again when the test ends, and whatever runs after
+# that moment (a window closed late saves its size into the settings file it finds) would land in the real settings of
+# the person running the tests. It did: until 2026-12-11 every full run rewrote the window size and the log switches in
+# the real settings file. With this, "the real folder" of a test run is a scratch folder that is deleted at the end.
+REAL_HOME = Path.home()
+SANDBOX = Path(tempfile.mkdtemp(prefix="strata-launcher-tests-"))
+atexit.register(shutil.rmtree, SANDBOX, ignore_errors=True)
+for _name, _folder in (("STRATA_LAUNCHER_CONFIG_DIR", "settings"), ("XDG_CONFIG_HOME", "xdg-config"), ("XDG_DATA_HOME", "xdg-data"),
+                       ("XDG_STATE_HOME", "xdg-state"), ("APPDATA", "appdata"), ("LOCALAPPDATA", "localappdata")):
+    os.environ[_name] = str(SANDBOX / _folder)
+if os.name != "nt":
+    os.environ["HOME"] = str(SANDBOX / "home")              # Windows programs need the real profile folder; APPDATA above is what the launcher reads there
+    (SANDBOX / "home").mkdir()
 
 ROOT = Path(__file__).resolve().parent.parent
 FAKE = ROOT / "tools" / "fake_strata"

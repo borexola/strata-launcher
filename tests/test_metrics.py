@@ -53,15 +53,15 @@ def test_cards_fall_back_to_what_the_server_reports():
 def test_memory_picture_adds_up():
     sample = {"health": HEALTH, "engine_pid": 1, "gpus": [{"index": 0, "name": "Card A", "used": 20 * 1024.0, "total": 24 * 1024.0},
                                                          {"index": 1, "name": "Card B", "used": 7 * 1024.0, "total": 16 * 1024.0}],
-              "metrics": {"engine": {"expert_cache_primary_mib": 10 * 1024, "expert_cache_mib": 16 * 1024}},
+              "metrics": {"engine": {"expert_cache_primary_mib": 10 * 1024, "expert_cache_mib": 10 * 1024}},
               "ram_total": 64.0, "ram_avail": 40.0, "eng_locked": 6.0, "eng_work": 3.0, "eng_files": 2.0}
-    bars = metrics.memory_picture(sample, SimpleNamespace(gpu0_gib=1.0, gpu1_gib=1.0, slots_gib=3.0))
+    bars = metrics.memory_picture(sample, SimpleNamespace(gpu0_gib=1.0, gpu1_gib=None, slots_gib=3.0), strata_cards=[0])
     assert [b[0] for b in bars] == ["Card 0 · Card A", "Card 1 · Card B", "RAM"]
     for _name, total, segs in bars:
         assert abs(sum(amount for _l, amount, _k in segs) - total) < 0.01
     a, b, ram = (dict((k, amount) for _l, amount, k in segs) for _n, _t, segs in bars)
     assert a == {"model": 10.0, "slots": 3.0, "other": 7.0, "free": 4.0}
-    assert b == {"model": 6.0, "other": 1.0, "free": 9.0}
+    assert b == {"other": 7.0, "free": 9.0}                  # the card Strata does not use: none of the model
     assert ram == {"model": 6.0, "slots": 3.0, "other": 15.0, "file": 2.0, "free": 38.0}
 
 
@@ -116,18 +116,49 @@ def test_a_card_basalt_does_not_use_shows_no_model():
     assert model_on(metrics.memory_picture(sample)) == {"Card 0 · Used": 18.0, "Card 1 · Idle": 0.0}
 
 
-def test_strata_on_three_cards_does_not_guess_how_the_rest_is_divided():
-    """Strata gives the main card's part and the sum. With three cards the sum less the main card's is two cards'
-    together: neither card is shown as holding it all, and neither as holding none of the model."""
-    sample = {"health": HEALTH, "engine_pid": 1, "gpus": [card(0, "A", 22, 24), card(1, "B", 9, 16), card(2, "C", 8, 16)],
-              "metrics": {"engine": {"expert_cache_primary_mib": 10 * 1024, "expert_cache_mib": 24 * 1024}}}
-    bars = metrics.memory_picture(sample)
-    assert model_on(bars)["Card 0 · A"] == 10.0
-    for name, total, segs in bars[1:]:
-        assert [label for label, _g, _k in segs] == [metrics.UNKNOWN_SHARE, "free"], name
-        assert abs(sum(x[1] for x in segs) - total) < 0.01
-    two = dict(sample, gpus=sample["gpus"][:2])              # with two cards the rest is the second card's, as before
-    assert model_on(metrics.memory_picture(two)) == {"Card 0 · A": 10.0, "Card 1 · B": 9.0}
+def strata(gpus, primary=10, both=None):
+    return {"health": HEALTH, "engine_pid": 1, "gpus": gpus,
+            "metrics": {"engine": {"expert_cache_primary_mib": primary * 1024, "expert_cache_mib": (both or primary) * 1024}}}
+
+
+def unknown(bars):
+    return [name for name, _total, segs in bars if [label for label, _g, _k in segs][:1] == [metrics.UNKNOWN_SHARE]]
+
+
+def test_strata_on_several_cards_does_not_guess_which_card_holds_what():
+    """Strata's engine counts the cards in its own order and names "its 1st card", not a card of the driver's numbering.
+    So with two cards and roles 1=main,0=helper (the second review's case: it drew 10.3 on card 0 and 9.0 on card 1,
+    both wrong) no figure is put on a card: both say that the model's share is not known, and each bar still adds up."""
+    two = strata([card(0, "A", 10, 16), card(1, "B", 13, 16)], primary=12, both=21)
+    for named in ([0, 1], None):                             # both cards named, or nothing named: Strata's own choice
+        bars = metrics.memory_picture(two, strata_cards=named)
+        assert unknown(bars) == ["Card 0 · A", "Card 1 · B"] and model_on(bars) == {"Card 0 · A": 0.0, "Card 1 · B": 0.0}
+        for _name, total, segs in bars:
+            assert abs(sum(x[1] for x in segs) - total) < 0.01
+    three = strata([card(0, "A", 22, 24), card(1, "B", 9, 16), card(2, "C", 8, 16)], primary=10, both=24)
+    assert unknown(metrics.memory_picture(three)) == ["Card 0 · A", "Card 1 · B", "Card 2 · C"]
+    off = metrics.memory_picture(three, strata_cards=[0, 2])                 # card 1 is off: plain use there, no claim about the model
+    assert unknown(off) == ["Card 0 · A", "Card 2 · C"] and [label for label, _g, _k in off[1][2]] == ["everything else", "free"]
+    # the text line names Strata's own order, not the driver's, and counts all other cards together
+    assert metrics.model_parts(three, SimpleNamespace(gpu0_gib=10.0, gpu1_gib=6.0, ram_gib=4.0, total_gib=None)) \
+        == "Strata's 1st card 10.0 + the other cards it uses 14.0 + RAM 4.0 GiB"
+
+
+def test_strata_on_one_card_of_several_is_drawn_on_that_card():
+    """One card in use is the one case that is certain: all the engine reports is on it, whatever its number."""
+    sample = strata([card(0, "Small", 1, 16), card(1, "Big", 20, 24)], primary=18)
+    for named in ([1], metrics.strata_cards_used(gpu="1"), metrics.strata_cards_used(roles="1=main,0=off")):
+        assert model_on(metrics.memory_picture(sample, strata_cards=named)) == {"Card 0 · Small": 0.0, "Card 1 · Big": 18.0}
+    one = strata([card(0, "Only", 20, 24)], primary=18)      # a computer with one card: as it always was
+    assert model_on(metrics.memory_picture(one)) == {"Only": 18.0}
+    assert metrics.model_parts(one, SimpleNamespace(gpu0_gib=18.0, gpu1_gib=None, ram_gib=4.0, total_gib=22.0)) == "22.0 GiB = main card 18.0 + RAM 4.0 GiB"
+
+
+def test_which_cards_the_strata_settings_name():
+    used = metrics.strata_cards_used
+    assert used(roles="1=main,0=helper") == [0, 1] and used(roles="1=main, 0=off, 2=helper") == [1, 2]
+    assert used(gpu="0,1") == [0, 1] and used(gpu="2") == [2] and used(gpu="1", roles="0=main") == [0]     # roles win, as in Strata
+    assert used() is None and used(gpu="all") is None and used(roles="main") is None and used(roles="0=off") is None
 
 
 def test_link_speed_names_each_card_when_there_are_several():

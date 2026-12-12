@@ -91,8 +91,20 @@ name in the config file) and, if the value is not text, `as`: `int` (a whole num
 `"count"` says how many there must be) or `auto` (true, false or a number when the text is one, else text). The types
 are `choice`, `number` (always with `"optional": true`) and `text`. An empty value takes the setting out of the file,
 so Basalt uses its own default. `common` and `wide` work as above; `"systems": ["linux"]` leaves a setting out on
-other systems. The built-in list already has every setting of Basalt's guide, and the tab's **Other settings** card
-takes any other name, so you need this only to change a label, a default list of choices or what shows first.
+other systems. Limits that Basalt itself puts on a value can be given, so that a value Basalt would refuse is not
+written: `least` and `most` (the smallest and largest number), `above` (larger than this), `"whole": true` (no
+fraction) and `words` (words it takes in place of a number, such as `["auto"]`). The built-in list already has
+every setting of Basalt's guide, and the tab's **Other settings** card takes any other name Basalt has, so you need
+this only to change a label, a default list of choices or what shows first.
+
+**Other settings** checks each name you type against the names of one Basalt version (`names` in
+`basalt_options.json`, taken from Basalt's own tables), because Basalt does not start with a name it does not know.
+If your Basalt is newer and has a setting that list lacks, add its name:
+
+```json
+{ "basalt_names": ["a-new-setting"] }
+```
+
 Example: show Basalt's `stall-seconds` without **Show every setting**.
 
 ```json

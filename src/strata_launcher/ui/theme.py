@@ -84,6 +84,8 @@ QLineEdit:read-only {{ background: {c['window']}; }}
 QComboBox, QSpinBox {{ min-height: 30px; }}
 QComboBox QLineEdit, QSpinBox QLineEdit {{ border: none; background: transparent; padding: 0 4px; min-height: 0; }}
 QPlainTextEdit {{ border: none; background: {c['card']}; }}
+QPlainTextEdit#typed {{ border: 1px solid {c['border']}; border-radius: 7px; background: {c['field']}; padding: 2px 4px; }}
+QPlainTextEdit#typed:focus {{ border-color: {c['accent']}; }}
 QScrollArea {{ border: none; background: transparent; }}
 QScrollArea > QWidget > QWidget {{ background: transparent; }}
 QProgressBar {{ border: none; border-radius: 4px; background: {c['track']}; max-height: 8px; min-height: 8px; }}

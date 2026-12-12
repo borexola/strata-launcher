@@ -125,27 +125,28 @@ class WinRegistry:
 
 
 class WindowsAutostart:
-    def __init__(self, registry=None):
+    def __init__(self, registry=None, name: str = APP_NAME):
         self.registry = registry or WinRegistry()
+        self.name = name                                     # the value's name under the Run key
 
     def is_enabled(self) -> bool:
-        return bool(self.registry.get(APP_NAME))
+        return bool(self.registry.get(self.name))
 
     def enable(self, cmd: list[str], icon: str = "") -> None:
-        self.registry.set(APP_NAME, " ".join(_windows_quote(c) for c in cmd + [FLAG]))
+        self.registry.set(self.name, " ".join(_windows_quote(c) for c in cmd + [FLAG]))
 
     def disable(self) -> None:
-        self.registry.delete(APP_NAME)
+        self.registry.delete(self.name)
 
     def snapshot(self):
         """The entry exactly as it is now (None: there is none), to put back later with restore()."""
-        return self.registry.get(APP_NAME)
+        return self.registry.get(self.name)
 
     def restore(self, saved) -> None:
         if saved is None:
-            self.registry.delete(APP_NAME)
+            self.registry.delete(self.name)
         else:
-            self.registry.set(APP_NAME, saved)
+            self.registry.set(self.name, saved)
 
     def where(self) -> str:
         return "HKEY_CURRENT_USER\\" + RUN_KEY
@@ -153,3 +154,17 @@ class WindowsAutostart:
 
 def get(platform: str | None = None, env: dict | None = None, registry=None):
     return WindowsAutostart(registry) if is_windows(platform) else LinuxAutostart(env)
+
+
+SELFTEST_NAME = APP_NAME + " self-test"
+
+
+def for_selftest(folder, platform: str | None = None, registry=None):
+    """The start-at-sign-in entry the self-test switches on and off: one of its own, so the person's real entry is
+    never touched, not even for a moment. Linux: a .desktop file under `folder` (the self-test's settings folder),
+    where no desktop looks. Windows: a value under the same Run key with a name of its own, which the self-test takes
+    away again."""
+    if is_windows(platform):
+        return WindowsAutostart(registry, name=SELFTEST_NAME)
+    base = Path(folder) / "selftest-sign-in"
+    return LinuxAutostart({"XDG_CONFIG_HOME": str(base / "config"), "XDG_DATA_HOME": str(base / "data"), "HOME": str(base)})

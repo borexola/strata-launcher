@@ -7,6 +7,7 @@ from PySide6.QtGui import QColor, QPainter
 from PySide6.QtWidgets import (
     QAbstractButton,
     QFrame,
+    QGridLayout,
     QHBoxLayout,
     QLabel,
     QProgressBar,
@@ -180,6 +181,7 @@ class Card(QFrame):
         self.box.setContentsMargins(16, 12, 16, 12)
         self.box.setSpacing(10)
         self.rows = 0
+        self.parts: list[tuple[QFrame | None, QWidget]] = []     # (the dividing line above it or None, the row)
         if title or note:
             head = QHBoxLayout()
             col = QVBoxLayout()
@@ -199,10 +201,24 @@ class Card(QFrame):
             self.head.addWidget(w, 0, Qt.AlignTop)
 
     def add(self, w: QWidget, divider: bool = True):
+        bar = None
         if divider and (self.rows or self.head is not None):
-            self.box.addWidget(line())
+            bar = line()
+            self.box.addWidget(bar)
         self.box.addWidget(w)
         self.rows += 1
+        self.parts.append((bar, w))
+
+    def tidy(self) -> int:
+        """After rows were hidden or shown: a dividing line stands only above a row that is shown, so hidden rows
+        leave no empty lines behind. Returns how many rows are shown."""
+        shown = 0
+        for bar, w in self.parts:
+            visible = not w.isHidden()
+            if bar is not None:
+                bar.setVisible(visible and (shown > 0 or self.head is not None))
+            shown += visible
+        return shown
 
     def add_row(self, title: str, help_text: str, control: QWidget | None, control_width: int = 250) -> QWidget:
         row = Row(title, help_text, control, control_width)
@@ -222,8 +238,10 @@ class Row(QWidget):
         col.setSpacing(2)
         self.title = label(title, "rowTitle", wrap=True)
         self.help = label(help_text, "help", wrap=True)
+        col.addStretch(1)                                    # beside a tall control the title and its help stay together
         col.addWidget(self.title)
         col.addWidget(self.help)
+        col.addStretch(1)
         self.help.setVisible(bool(help_text))
         lay.addLayout(col, 1)
         if control is not None:
@@ -255,11 +273,69 @@ class Tile(QFrame):
         self.unit.setMinimumHeight(30)
         self.unit.setAlignment(Qt.AlignHCenter | Qt.AlignTop)
 
+    def fit(self):
+        """Room for every line of the small text. A wrapped label inside a grid is otherwise given two lines, and a
+        third one is cut off in a narrow window."""
+        width = self.unit.width() if self.unit.width() > 0 else self.minimumWidth() - 20
+        need = max(30, self.unit.heightForWidth(width))
+        if self.unit.minimumHeight() != need:
+            self.unit.setMinimumHeight(need)
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        self.fit()
+
     def set(self, value: str, unit: str = ""):
         if self.value.text() != value:
             self.value.setText(value)
         if self.unit.text() != unit:
             self.unit.setText(unit)
+            self.fit()
+        holder = self.parentWidget()
+        if isinstance(holder, TileGrid):
+            holder.refit()                                   # a longer word may need the tiles in two rows
+
+
+class TileGrid(QWidget):
+    """Tiles side by side, and in rows of two when the window is too narrow for all of them. Without this a narrow
+    window cut the last tile off: a page that scrolls up and down has no way to scroll sideways."""
+
+    def __init__(self, tiles, columns: int = 4, parent=None):
+        super().__init__(parent)
+        self.tiles, self.columns, self.now = list(tiles), columns, 0
+        self.grid = QGridLayout(self)
+        self.grid.setSpacing(12)
+        self.grid.setContentsMargins(0, 0, 0, 0)
+        for t in self.tiles:
+            t.setParent(self)
+        self.arrange(columns)
+
+    def need(self, columns: int) -> int:
+        """The width that many tiles need side by side."""
+        widest = max((t.minimumSizeHint().width() for t in self.tiles), default=0)
+        return columns * widest + (columns - 1) * self.grid.spacing()
+
+    def arrange(self, columns: int):
+        if columns == self.now:
+            return
+        self.now = columns
+        for t in self.tiles:
+            self.grid.removeWidget(t)
+        for i, t in enumerate(self.tiles):
+            self.grid.addWidget(t, i // columns, i % columns)
+        self.updateGeometry()
+
+    def refit(self):
+        if self.width() > 0:
+            self.arrange(self.columns if self.width() >= self.need(self.columns) else 2)
+
+    def minimumSizeHint(self):
+        hint = super().minimumSizeHint()
+        return QSize(min(hint.width(), self.need(2)), hint.height())
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        self.refit()
 
 
 class Meter(QWidget):
@@ -272,7 +348,7 @@ class Meter(QWidget):
         lay.setSpacing(14)
         col = QVBoxLayout()
         col.setSpacing(1)
-        self.title = label(title, "rowTitle")
+        self.title = label(title, "rowTitle", wrap=True)     # a long name (a drive's) goes onto a second line; it never widens the page
         self.note = label("", "help", wrap=True)
         self.note.setVisible(False)
         col.addWidget(self.title)

@@ -11,3 +11,4 @@ dist/
 *.wixpdb
 *.wixobj
 /out/
+/.dev-settings/

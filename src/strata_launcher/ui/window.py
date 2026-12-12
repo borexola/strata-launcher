@@ -12,7 +12,7 @@ import threading
 import time
 from pathlib import Path
 
-from PySide6.QtCore import QObject, Qt, QTimer, QUrl, Signal
+from PySide6.QtCore import QEvent, QObject, Qt, QTimer, QUrl, Signal
 from PySide6.QtGui import QColor, QDesktopServices, QGuiApplication, QIcon, QTextCharFormat, QTextCursor
 from PySide6.QtWidgets import (
     QApplication,
@@ -20,7 +20,6 @@ from PySide6.QtWidgets import (
     QCheckBox,
     QComboBox,
     QFileDialog,
-    QGridLayout,
     QHBoxLayout,
     QLineEdit,
     QMainWindow,
@@ -36,14 +35,31 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from .. import APP_NAME, GITHUB_REPO, STRATA_URL, __version__, autostart, basalt, command, config, options, paths, repo_is_set, serverctl, strata, updates
-from ..metrics import cards, live_state, memory_picture, plural
-from ..proc import Busy, Runner, own_scope, popen, redact
+from .. import (
+    APP_NAME,
+    GITHUB_REPO,
+    STRATA_URL,
+    __version__,
+    autostart,
+    basalt,
+    basaltconf,
+    command,
+    config,
+    options,
+    paths,
+    repo_is_set,
+    serverctl,
+    strata,
+    updates,
+)
+from ..metrics import cards, link_speeds, live_state, memory_picture, model_parts, plural, strata_cards_used
+from ..proc import Busy, Runner, batch_problem, own_scope, popen, redact
 from ..sampler import GpuWatch, Sampler, http_json
 from . import theme
-from .widgets import Card, Dot, Meter, NoWheel, Row, SegmentBar, SpeedChart, Switch, Tile, label
+from .widgets import Card, Dot, Meter, NoWheel, Row, SegmentBar, SpeedChart, Switch, Tile, TileGrid, label
 
 TABS = ("settings", "performance", "log", "setup", "app")
+UNIT_ASK_EVERY = 5.0             # seconds before Basalt's systemd service is asked again without a button press
 LOG_KINDS = ("launcher", "answer", "live", "key", "warn", "error", "start", "detail")
 
 
@@ -59,7 +75,7 @@ class Bridge(QObject):
     key = Signal(str)                # the API key, for the clipboard
     fetched = Signal(str, str)       # (path of a downloaded update, error text)
     strata_update = Signal(object, bool)    # (what Strata's updater found or None, asked by hand)
-    unit = Signal(str, int, str)     # (systemd unit, exit code, what `systemctl --user cat` printed)
+    unit = Signal(str, int, str, bool)      # (systemd unit, exit code, what `systemctl --user cat` printed, asked by hand)
     running = Signal(str, dict)      # (the server found on its port when the window opened, what Basalt tells about itself)
 
 
@@ -93,6 +109,16 @@ class MainWindow(QMainWindow):
         self.runner = runner or Runner(self.file_log)
         self.basalt_ctl = serverctl.BasaltControl(self.runner)
         self.last_seen = ""                                  # the server last seen ready on the port: "strata" or "basalt"
+        self.unit_seen: dict = {}                            # what Basalt's systemd service last told: {"unit", "read", "keys"}
+        self.unit_asked = ("", 0.0)                          # (the service asked about last, when)
+        self.bopts, basalt_problems = basaltconf.load_settings()     # the settings the Settings tab shows for Basalt
+        self.bnames = basaltconf.load_names()                        # the names Basalt knows, for what is typed under "Other settings"
+        self.bfile: dict = {}                                # Basalt's config file as the Settings tab last read it
+        self.bloaded: dict = {}                              # {key: the value each Basalt field got from that file}
+        self.bentry = 0                                      # which model of Basalt's config file the Settings tab shows
+        self.basalt_written = False                          # Save wrote Basalt's config file and Basalt has not started with it yet
+        self.bother_loaded: dict[str, str] = {}              # the "Other settings" boxes as that file filled them
+        self.moved_from = ""                                 # where Basalt still serves after its port was changed here
         self.bridge = Bridge()
         self.busy: str | None = None
         self.dirty = False
@@ -133,7 +159,7 @@ class MainWindow(QMainWindow):
         self.show_status()
         self.refresh_preview()
 
-        for p in problems:
+        for p in list(problems) + basalt_problems:
             self.say(p, "warn")
         if first_run and cfg.get("strata_command"):
             self.say(f"Found Strata at {cfg['strata_command']}. Check the Setup tab, choose a model, then press Start.")
@@ -146,6 +172,7 @@ class MainWindow(QMainWindow):
         self.push_target()
         self.sampler.start()
         self.follow_running()
+        self.ask_unit()
         if cfg.get("strata_command"):
             self.load_info()
         if updates.due(cfg):
@@ -229,35 +256,140 @@ class MainWindow(QMainWindow):
             bar.addWidget(b, 1)
         root.addLayout(bar)
 
-    # ----- Settings tab: built from the settings list -----
+    # ----- Settings tab: built from the settings lists -----
     def _settings_tab(self) -> QWidget:
         self.fields: dict[str, tuple[dict, QWidget]] = {}
+        self.rows: dict[str, tuple[dict, QWidget, Card]] = {}      # Strata's settings: key -> (setting, its row, its card)
+        self.brows: dict[str, tuple[dict, QWidget, Card]] = {}     # Basalt's
+        # Above both lists: find a setting by a word, and whether the rarely needed ones are shown.
+        self.find_edit = QLineEdit()
+        self.find_edit.setPlaceholderText("Find a setting: a word of its name or of what it does")
+        self.find_edit.setClearButtonEnabled(True)
+        self.sw_all = Switch()
+        self.sw_all.setChecked(bool(self.cfg.get("all_settings")))
+        self.sw_all.setToolTip("Off: the settings most people need, and every setting that has a value of its own. On: every setting the server has.")
         self.btn_defaults = QPushButton("Back to defaults")
         self.btn_defaults.setObjectName("flat")
         self.btn_defaults.setToolTip("Put every setting back to its default. Nothing is saved until you press Save.")
+        self.btn_basalt_reload = QPushButton("Read the file again")
+        self.btn_basalt_reload.setObjectName("flat")
+        self.btn_basalt_reload.setToolTip("Shows what Basalt's config file says now. Changes here that are not saved are dropped.")
+        self.btn_basalt_back = QPushButton("Put the file back as it was")
+        self.btn_basalt_back.setObjectName("flat")
+        self.btn_basalt_back.setToolTip("Puts Basalt's config file back as it was before the launcher last wrote it. The file as it is now "
+                                        "is kept as a copy, so pressing again undoes this. Basalt uses the file from its next start.")
+        tools = QWidget()
+        bar = QHBoxLayout(tools)
+        bar.setContentsMargins(0, 0, 0, 0)
+        bar.setSpacing(10)
+        bar.addWidget(self.find_edit, 1)
+        bar.addWidget(label("Show every setting", "help"))
+        bar.addWidget(self.sw_all)
+        buttons = QWidget()
+        row = QHBoxLayout(buttons)
+        row.setContentsMargins(0, 0, 0, 0)
+        row.setSpacing(10)
+        self.find_note = label("", "help", wrap=True)
+        row.addWidget(self.find_note, 1)
+        for b in (self.btn_defaults, self.btn_basalt_reload, self.btn_basalt_back):
+            row.addWidget(b, 0, Qt.AlignTop)
         cards_ = []
         groups: dict[str, Card] = {}
         for s in self.opts["settings"]:
             card = groups.get(s["group"])
             if card is None:
                 card = groups[s["group"]] = Card(s["group"], "Changes take effect at the next Start." if not groups else "")
-                if not cards_:
-                    card.add_header_widget(self.btn_defaults)
                 cards_.append(card)
             w = self._field(s)
-            card.add_row(s["label"], s.get("help", ""), w)
+            self.rows[s["key"]] = (s, card.add_row(s["label"], s.get("help", ""), w, 380 if s.get("wide") else 250), card)
             self.fields[s["key"]] = (s, w)
             self.set_field(s["key"], self.cfg["values"][s["key"]])
         if not cards_:
             cards_.append(label("The settings list is empty. See the Log tab for what is wrong with it.", "dim", wrap=True))
         self.settings_cards = cards_
-        self.settings_note = label("The launcher is set to Basalt. These settings are for Strata's start, so they are greyed out. "
-                                   "Basalt takes its settings, its port included, from its config file (see the Setup tab).", "notice", wrap=True)
+        # Basalt's settings: the same kind of list, shown while Basalt is chosen. Their values are in Basalt's config file.
+        self.bfields: dict[str, tuple[dict, QWidget]] = {}
+        self.basalt_entry = QComboBox()
+        self.basalt_entry.setFocusPolicy(Qt.StrongFocus)
+        self.basalt_entry.installEventFilter(self.no_wheel)
+        self.basalt_entry_card = Card()
+        self.basalt_entry_card.add_row("Model these settings are for", "Basalt's config file names several models. What the file sets for all "
+                                       "of them at once (its \"engine\" part) changes for every model when you change it here.", self.basalt_entry, 380)
+        basalt_cards, groups = [], {}
+        for s in self.bopts:
+            card = groups.get(s["group"])
+            if card is None:
+                card = groups[s["group"]] = Card(s["group"], "Save writes these into Basalt's config file. Basalt uses them from its next start."
+                                                 if not groups else "")
+                basalt_cards.append(card)
+            w = self._field(s, "Basalt's default")
+            self.brows[s["key"]] = (s, card.add_row(s["label"], s.get("help", ""), w, 380 if s.get("wide") else 250), card)
+            self.bfields[s["key"]] = (s, w)
+        # What the list above does not name: any other setting of Basalt, as "name = value" lines.
+        self.bother: dict[str, QPlainTextEdit] = {}
+        self.basalt_other_card = Card("Other settings", "Settings of Basalt that have no field above, one on each line as name = value "
+                                      "(for example gap-warnings = true). Basalt's guide lists them; Basalt refuses to start with a name it does not know.")
+        for part, title, text in (("server", "For the whole server", "They go into the file's \"server\" part."),
+                                  ("engine", "For every model", "They go into the file's \"engine\" part, which all its models share."),
+                                  ("model", "For this model only", "They go into the model's own entry.")):
+            box = QPlainTextEdit()
+            box.setObjectName("typed")                       # framed like every other field one types into
+            box.setFixedHeight(84)
+            box.setPlaceholderText("name = value")
+            box.setTabChangesFocus(True)
+            box.textChanged.connect(self.changed)
+            self.basalt_other_card.add_row(title, text, box, 380)
+            self.bother[part] = box
+        self.basalt_cards = basalt_cards
+        self.settings_note = label("", "notice", wrap=True, rich=True)
         self.settings_note.setVisible(False)
-        inner, _ = page(self.settings_note, *cards_)
+        inner, _ = page(tools, buttons, self.settings_note, *cards_, self.basalt_entry_card, *basalt_cards, self.basalt_other_card)
         return scroll(inner)
 
-    def _field(self, s: dict) -> QWidget:
+    def setting_shown(self, s: dict, value, words: list[str], empty) -> bool:
+        """Whether a setting's row is shown: it has every word that is looked for; with no word, it is a common one,
+        or has a value of its own, or every setting is asked for."""
+        if words:
+            text = " ".join(str(x) for x in (s["label"], s.get("help", ""), s["group"], s.get("name", ""), *s.get("flags", []),
+                                              *s.get("on", []), *s.get("off", []))).lower()
+            return all(w in text for w in words)
+        return self.sw_all.isChecked() or s.get("common", True) or value != empty
+
+    def refresh_settings_shown(self):
+        """Shows the rows that the find box and "Show every setting" ask for, and only the cards that still have a row."""
+        words = self.find_edit.text().lower().split()
+        on = self.server_buttons["basalt"].isChecked() if hasattr(self, "server_buttons") else False
+        rows, fields = (self.brows, self.bfields) if on else (self.rows, self.fields)
+        shown, cards_ = 0, {}
+        for key, (s, row, card) in rows.items():
+            visible = self.setting_shown(s, self.get_field(key, fields), words, basaltconf.empty(s) if on else s["default"])
+            row.setVisible(visible)
+            shown += visible
+            cards_[id(card)] = card
+        for card in cards_.values():
+            card.setVisible(card.tidy() > 0)
+        for card in (self.basalt_cards if not on else self.settings_cards):
+            card.setVisible(False)
+        if not on and not self.rows:
+            for card in self.settings_cards:                 # the line that says the settings list is empty
+                card.setVisible(True)
+        several = on and self.bfile.get("models", 0) > 1
+        self.basalt_entry_card.setVisible(several and not words)
+        filled = any(box.toPlainText().strip() for box in self.bother.values())
+        self.basalt_other_card.setVisible(on and not words and (self.sw_all.isChecked() or filled))
+        self.btn_defaults.setVisible(not on)
+        self.btn_basalt_reload.setVisible(on)
+        self.btn_basalt_back.setVisible(on)
+        self.btn_basalt_back.setEnabled(on and bool(self.bfile.get("copies")))
+        hidden = len(rows) - shown
+        if words:
+            note = "No setting has " + ("these words." if len(words) > 1 else "this word.") if not shown else \
+                f"{plural(shown, 'setting')} found. Empty the box to see the list again."
+        else:
+            note = f"{plural(hidden, 'more setting')} with \"Show every setting\"." if hidden else ""
+        self.find_note.setText(note)
+
+    def _field(self, s: dict, default_text: str = "Strata's default") -> QWidget:
         kind = s["type"]
         if kind == "choice":
             w = QComboBox()
@@ -275,7 +407,7 @@ class MainWindow(QMainWindow):
             w.setRange(s["min"] - step if s.get("optional") else s["min"], s["max"])
             w.setSingleStep(step)
             if s.get("optional"):
-                w.setSpecialValueText("Strata's default")
+                w.setSpecialValueText(default_text)
             w.setGroupSeparatorShown(False)
             w.valueChanged.connect(self.changed)
         elif kind == "switch":
@@ -290,8 +422,8 @@ class MainWindow(QMainWindow):
             w.installEventFilter(self.no_wheel)
         return w
 
-    def set_field(self, key: str, value):
-        s, w = self.fields[key]
+    def set_field(self, key: str, value, fields: dict | None = None):
+        s, w = (self.fields if fields is None else fields)[key]
         if s["type"] == "choice":
             i = w.findData(value)
             if i >= 0:
@@ -305,8 +437,8 @@ class MainWindow(QMainWindow):
         else:
             w.setText(str(value or ""))
 
-    def get_field(self, key: str):
-        s, w = self.fields[key]
+    def get_field(self, key: str, fields: dict | None = None):
+        s, w = (self.fields if fields is None else fields)[key]
         if s["type"] == "choice":
             if s.get("editable"):
                 text = w.currentText().strip()
@@ -322,15 +454,8 @@ class MainWindow(QMainWindow):
     # ----- Performance tab -----
     def _performance_tab(self) -> QWidget:
         def tiles(names, columns=4):
-            grid, found = QGridLayout(), {}
-            grid.setSpacing(12)
-            for i, (key, title) in enumerate(names):
-                found[key] = Tile(title)
-                grid.addWidget(found[key], i // columns, i % columns)
-            holder = QWidget()
-            holder.setLayout(grid)
-            grid.setContentsMargins(0, 0, 0, 0)
-            return holder, found
+            found = {key: Tile(title) for key, title in names}
+            return TileGrid(found.values(), columns), found
 
         now_box, self.now_tiles = tiles((("state", "Right now"), ("speed", "Speed now"), ("disk", "Drive reads"), ("swap", "Swapping")))
         ans_box, self.tiles = tiles((("last", "Last answer"), ("avg", "Average"), ("best", "Fastest"), ("read", "Prompt reading"),
@@ -348,13 +473,16 @@ class MainWindow(QMainWindow):
 
         self.run_card = Card("This run")
         self.run_rows = {}
+        self.run_row_widgets = {}
         for key, title in (("engine", "Engine"), ("context", "Context and request slots"), ("model", "The model's parts"),
-                           ("link", "Link speed to the 1st card"), ("disk", "Read from the drive since the start"),
+                           ("link", "Link speed to the graphics card"), ("disk", "Read from the drive since the start"),
                            ("watch", "Strata's own health checks")):
             value = label("-", selectable=True)
             value.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
-            self.run_card.add(Row(title, "", value, 0))
+            row = Row(title, "", value, 0)
+            self.run_card.add(row)
             self.run_rows[key] = value
+            self.run_row_widgets[key] = row
         self.hw_card = Card("Hardware now", "Updated every second.")
         self.hw_rows: dict[str, Meter] = {}
         self.hw_order: dict[str, tuple] = {}
@@ -375,7 +503,7 @@ class MainWindow(QMainWindow):
         font.setStyleHint(font.StyleHint.Monospace)
         self.log_view.setFont(font)
         self.log_view.document().setDocumentMargin(12)
-        self.legend = label("", "caption", rich=True)
+        self.legend = label("", "caption", rich=True, wrap=True)       # in a narrow window it takes two lines and leaves the switches whole
         self.chk_live = QCheckBox("Live speed")
         self.chk_live.setToolTip("While the model writes, add a line with the current speed every 5 seconds")
         self.chk_details = QCheckBox("Engine details")
@@ -605,10 +733,13 @@ class MainWindow(QMainWindow):
         self.basalt_how.installEventFilter(self.no_wheel)
         self.basalt_unit_edit = QLineEdit(b["unit"])
         self.basalt_unit_edit.setPlaceholderText("for example basalt.service")
-        self.btn_basalt_unit = QPushButton("Fill in from the service")
-        self.btn_basalt_unit.setToolTip("Reads the service's own file (systemctl --user cat) and fills in the folder, config, key file and log")
+        self.btn_basalt_unit = QPushButton("Read the service again")
+        self.btn_basalt_unit.setToolTip("Reads the service's own file (systemctl --user cat). The folder, config, key file and log it names "
+                                        "are shown below. The launcher also reads it by itself: when it opens, when this tab is shown and at Start.")
         self.basalt_command_edit = QLineEdit(b["command"])
-        self.basalt_note = label("", "help", wrap=True)
+        self.basalt_note = label("", "help", wrap=True, rich=True)
+        self.unit_boxes = {"folder": (self.basalt_folder_edit, self.btn_basalt_folder), "config": (self.basalt_config_edit, self.btn_basalt_config),
+                           "key_file": (self.basalt_key_edit, self.btn_basalt_key), "log": (self.basalt_log_edit, self.btn_basalt_log)}
 
         self.basalt_box = QWidget()
         lay = QVBoxLayout(self.basalt_box)
@@ -616,7 +747,8 @@ class MainWindow(QMainWindow):
         lay.setSpacing(4)
         lay.addWidget(Row("How Basalt is started", "A systemd service starts and stops through systemd. A command: the launcher runs it, "
                           "and Stop ends the Basalt program that serves on the port.", self.basalt_how, 300))
-        self.unit_row = Row("Service name", "The systemd user service that runs Basalt. Start, Stop and Restart run systemctl --user with it.",
+        self.unit_row = Row("Service name", "The systemd user service that runs Basalt. Start, Stop and Restart run systemctl --user with it. "
+                            "The service decides the folder and files below; to change them, change the service.",
                             with_button(self.basalt_unit_edit, self.btn_basalt_unit), 420)
         lay.addWidget(self.unit_row)
         lay.addWidget(Row("Program folder", "Basalt's folder, the one with bin/basalt in it.", with_button(self.basalt_folder_edit, self.btn_basalt_folder), 420))
@@ -719,6 +851,11 @@ class MainWindow(QMainWindow):
         self.btn_start.clicked.connect(self.on_start)
         self.btn_stop.clicked.connect(self.on_stop)
         self.btn_defaults.clicked.connect(self.on_defaults)
+        self.btn_basalt_reload.clicked.connect(self.on_basalt_reload)
+        self.btn_basalt_back.clicked.connect(self.on_basalt_back)
+        self.basalt_entry.currentIndexChanged.connect(self.on_basalt_entry)
+        self.find_edit.textChanged.connect(lambda *_: self.refresh_settings_shown())
+        self.sw_all.toggled.connect(self.on_all_settings)
         self.btn_open.clicked.connect(lambda: QDesktopServices.openUrl(QUrl(self.url() + "/")))
         self.btn_key.clicked.connect(self.on_key)
         self.btn_clear.clicked.connect(self.log_clear)
@@ -726,6 +863,7 @@ class MainWindow(QMainWindow):
         self.chk_live.toggled.connect(self.log_redraw)
         self.chk_follow.toggled.connect(lambda *_: self.log_scroll())
         self.tabs.currentChanged.connect(lambda *_: QTimer.singleShot(0, self.log_scroll))
+        self.tabs.currentChanged.connect(self.on_tab)
         # setup
         self.btn_choose.clicked.connect(self.on_choose)
         self.btn_find.clicked.connect(self.on_find)
@@ -754,7 +892,8 @@ class MainWindow(QMainWindow):
         self.btn_basalt_config.clicked.connect(lambda: self.pick_file(self.basalt_config_edit, "Choose Basalt's config file", "Basalt config (*.json);;All files (*)"))
         self.btn_basalt_key.clicked.connect(lambda: self.pick_file(self.basalt_key_edit, "Choose Basalt's API-key file", "All files (*)"))
         self.btn_basalt_log.clicked.connect(lambda: self.pick_file(self.basalt_log_edit, "Choose Basalt's log file", "Log files (*.log);;All files (*)", save=True))
-        self.btn_basalt_unit.clicked.connect(self.on_fill_from_unit)
+        self.btn_basalt_unit.clicked.connect(lambda: self.ask_unit(by_hand=True))
+        self.basalt_unit_edit.editingFinished.connect(self.ask_unit)
         # app
         self.sw_login.toggled.connect(self.on_login_switch)
         self.sw_minimized.toggled.connect(lambda v: self.set_pref("start_minimized", v))
@@ -803,12 +942,13 @@ class MainWindow(QMainWindow):
         model_dir = src.get("data_dir") or (src.get("model_path") if src.get("kind") == "files" else "") or None
         self.sampler.set_target(self.url(), dict(self.cfg), self.cfg.get("engine_log") or None, model_dir)
 
-    def say(self, line: str, kind: str = "launcher"):
-        """A message from the launcher: in the Log tab with the time, in its own log file, and under the status."""
+    def say(self, line: str, kind: str = "launcher", under: str | None = None):
+        """A message from the launcher: in the Log tab with the time, in its own log file, and under the status.
+        `under`: what stands under the status when the status itself already says part of the message."""
         line = redact(line)
         self.file_log(f"[{kind}] {line}")
         self.log_add([(kind, f"{time.strftime('%H:%M:%S')}  {line}")])
-        self.last_line.setText(line)
+        self.last_line.setText(line if under is None else redact(under))
         self.last_line.setVisible(True)
 
     def say_from_thread(self, line: str, kind: str = "launcher"):
@@ -836,7 +976,8 @@ class MainWindow(QMainWindow):
         for w in self.findChildren(Switch):
             w.colours = c
             w.update()
-        self.legend.setText("&nbsp;&nbsp;&nbsp;".join(f'<span style="color:{c[k]}">■</span> {n}' for k, n in (
+        # a line may break between two entries, never between a colour and its word
+        self.legend.setText("&nbsp;&nbsp; ".join(f'<span style="color:{c[k]}">■</span>&nbsp;{n.replace(" ", "&nbsp;")}' for k, n in (
             ("launcher", "launcher"), ("answer", "answers"), ("live", "live speed"), ("key", "facts"), ("warn", "warnings"), ("error", "errors"))))
         self.formats = {}
         for k in LOG_KINDS:
@@ -860,6 +1001,7 @@ class MainWindow(QMainWindow):
         self.cfg["theme"] = self.theme_combo.currentData()
         self.save_cfg()
         self.apply_colours()
+        self.refresh_preview()                               # the warning colour in the Basalt check line
         if self.sample:
             self.refresh_live(self.sample)
 
@@ -936,6 +1078,7 @@ class MainWindow(QMainWindow):
         self.say(why or f"The launcher now starts, stops and watches {basalt.name(server)}.")
         self.show_status()
         self.refresh_preview()
+        self.ask_unit()
 
     # ----- when the window opens: the server that runs, else the one chosen last -----
     def follow_running(self):
@@ -968,6 +1111,7 @@ class MainWindow(QMainWindow):
             self.push_target()
             self.refresh_preview()
             self.say(note.strip())
+            self.ask_unit()
 
     def fill_basalt(self, about: dict) -> list[str]:
         """Puts what the running Basalt told into the Basalt fields that are empty. Returns what was filled in."""
@@ -993,6 +1137,8 @@ class MainWindow(QMainWindow):
     def on_basalt_how(self, *_):
         self.refresh_server_mode()
         self.changed()
+        if not self.loading:
+            self.ask_unit()
 
     def refresh_server_mode(self):
         """Shows what belongs to the chosen server and hides what is Strata's alone while Basalt is chosen."""
@@ -1009,57 +1155,330 @@ class MainWindow(QMainWindow):
         self.card_every.setVisible(not on or (linux and how == "command"))
         self.btn_plan.setVisible(not on)
         self.settings_note.setVisible(on)
-        for card in self.settings_cards:
-            card.setEnabled(not on)
+        self.refresh_settings_shown()
+        for card in (self.card_source, self.card_every):
+            card.tidy()
+
+    def set_basalt_field(self, key: str, value):
+        """Shows a value from Basalt's config file in its field, also one the settings list did not foresee."""
+        s, w = self.bfields[key]
+        if s["type"] == "choice" and not s.get("editable") and w.findData(value) < 0:
+            w.addItem(f"{value} (from the file)", value)
+        elif s["type"] == "number":
+            step = s.get("step", 1)
+            w.setRange(min(s["min"], value if value is not None else s["min"]) - step, max(s["max"], value if value is not None else s["max"]))
+        self.set_field(key, value, self.bfields)
+
+    def basalt_edits(self) -> dict:
+        """{key: value} of the Basalt settings that differ from what the config file said when it was read."""
+        now = {key: self.get_field(key, self.bfields) for key in self.bfields}
+        return {key: value for key, value in now.items() if value != self.bloaded.get(key)}
+
+    def basalt_other_edits(self) -> dict:
+        """{"server" | "engine" | "model": text} of the "Other settings" boxes that were changed since the file was read."""
+        tidy = lambda text: "\n".join(line.strip() for line in text.splitlines() if line.strip())
+        return {part: box.toPlainText() for part, box in self.bother.items()
+                if tidy(box.toPlainText()) != tidy(self.bother_loaded.get(part, ""))}
+
+    def strata_cards(self) -> list[int] | None:
+        """The cards the launcher's Strata settings name, for the memory bars; None when they name none."""
+        if self.server_buttons["basalt"].isChecked():
+            return None
+        values = self.cfg.get("values") or {}                # the saved settings: what Start and Restart use
+        return strata_cards_used(values.get("gpu"), values.get("gpu_roles"))
+
+    def card_count(self) -> int | None:
+        """How many graphics cards the driver's tool lists on this computer; None while that is not known."""
+        return len([g for g in self.sample.get("gpus") or [] if g.get("total")]) or None
+
+    def load_basalt_values(self, force: bool = False):
+        """Shows what Basalt's config file says in Basalt's settings. The file is looked at often (one stat) and read
+        again only when it changed or another file is chosen. Changes made here and not saved yet are kept, unless
+        `force` (the "Read the file again" button, another model chosen, and after Save)."""
+        if not self.server_buttons["basalt"].isChecked():
+            return
+        path = self.basalt_config_edit.text().strip()
+        seen = (path, basaltconf.stamp(path))
+        if not force and self.bfile.get("seen") == seen:
+            return
+        if not force and self.bfile.get("ok") and self.bfile.get("seen", ("",))[0] == path and (self.basalt_edits() or self.basalt_other_edits()):
+            if not self.bfile.get("changed_under"):
+                self.bfile["changed_under"] = True
+                self.refresh_settings_note()
+            return
+        conf = basaltconf.read(path)
+        if self.bfile.get("seen", ("",))[0] != path or not 0 <= self.bentry < max(conf["models"], 1):
+            self.bentry = 0                                  # another file, or a file with fewer models now
+        entry = self.bentry
+        was, self.loading = self.loading, True
+        try:
+            names = basaltconf.entries(conf["data"]) if conf["ok"] else []
+            if [self.basalt_entry.itemText(i) for i in range(self.basalt_entry.count())] != names:
+                self.basalt_entry.clear()
+                self.basalt_entry.addItems(names)
+            if names:
+                self.basalt_entry.setCurrentIndex(entry)
+            vals = basaltconf.values(conf["data"], self.bopts, entry) if conf["ok"] else {s["key"]: basaltconf.empty(s) for s in self.bopts}
+            files = basaltconf.model_files(conf["path"], conf["data"], entry) if conf["ok"] else []
+            for key, (s, w) in self.bfields.items():
+                if s.get("options_from") == "model_files":
+                    w.clear()
+                    for name in files or [""]:
+                        w.addItem(name or "(not set)", name)
+                self.set_basalt_field(key, vals[key])
+            self.bloaded = {key: self.get_field(key, self.bfields) for key in self.bfields}
+            self.bother_loaded = basaltconf.others(conf["data"], self.bopts, entry) if conf["ok"] else {}
+            for part, box in self.bother.items():
+                box.setPlainText(self.bother_loaded.get(part, ""))
+        finally:
+            self.loading = was
+        self.bfile = {"seen": seen, "path": conf["path"], "ok": conf["ok"], "problem": conf["problem"], "comments": conf["comments"],
+                      "models": conf["models"], "mtime": conf["stamp"][0] / 1e9 if conf["stamp"] else None,
+                      "twice": conf["twice"], "relaid": conf["relaid"],
+                      "odd": basaltconf.not_shown(conf["data"], self.bopts, entry) if conf["ok"] else [],
+                      "cards": basaltconf.card_problems(conf["data"], self.bopts, entry, self.card_count()) if conf["ok"] else [],
+                      "copies": len(basaltconf.backups(Path(conf["path"]))) if conf["path"] else 0}
+        for card in (*self.basalt_cards, self.basalt_other_card):
+            card.setEnabled(conf["ok"])
+        self.refresh_settings_shown()
+        self.refresh_settings_note()
+
+    def on_all_settings(self, on: bool):
+        self.set_pref("all_settings", bool(on))
+        self.refresh_settings_shown()
+
+    def on_basalt_reload(self):
+        self.load_basalt_values(force=True)
+        self.say("Basalt's config file was read again." if self.bfile.get("ok") else f"Basalt's config file: {self.bfile.get('problem')}",
+                 "launcher" if self.bfile.get("ok") else "warn")
+
+    def on_basalt_entry(self, index: int):
+        """Another model of the config file is chosen: its settings are shown. Changes not saved yet are for the model
+        that was chosen, so they must be saved or dropped first."""
+        if self.loading or index < 0 or index == self.bentry:
+            return
+        if self.basalt_edits() or self.basalt_other_edits():
+            was, self.loading = self.loading, True
+            self.basalt_entry.setCurrentIndex(self.bentry)
+            self.loading = was
+            self.say("The settings shown have changes that are not saved. Press Save first, or \"Read the file again\" to drop them; "
+                     "then choose the other model.", "warn")
+            return
+        self.bentry = index
+        self.load_basalt_values(force=True)
+
+    def on_basalt_back(self):
+        """Puts Basalt's config file back as it was before the launcher last wrote it."""
+        path = self.bfile.get("path") or self.basalt_config_edit.text().strip()
+        result = basaltconf.restore(path)
+        if not result["ok"]:
+            self.say(f"Basalt's config file was not changed. {result['problem']}", "warn")
+            return
+        self.say(f"Basalt's config file {paths.short(path)} is back as it was in the copy {result['back'].name}. The file it replaced is kept "
+                 "as a copy beside it. Basalt reads the file at its next start.")
+        self.load_basalt_values(force=True)
+        self.dirty = False
+        self.refresh_buttons()
+        self.refresh_preview()
+
+    def refresh_settings_note(self):
+        """The line above Basalt's settings: which file they are in, and what the person should know about it now."""
+        if not self.server_buttons["basalt"].isChecked():
+            return
+        f, bits = self.bfile, []                             # bits: (a sentence, whether it is a warning)
+        if not f:
+            return
+        if not f["ok"]:
+            where = f" ({paths.short(f['path'])})" if f["path"] else ""
+            bits.append((f"Basalt's settings cannot be shown: {f['problem']}{where} The Setup tab says which config file Basalt starts with.", True))
+        else:
+            bits.append((f"These are the settings in Basalt's config file, {paths.short(f['path'])}. Save writes your changes into that file "
+                         "and keeps a copy of the file as it was. Basalt reads the file when it starts.", False))
+            if f["models"] > 1:
+                bits.append((f"The file names {f['models']} models. The settings shown are those of the model chosen below. A new value is "
+                             "written for that model alone; a value the file gives all models at once changes for all of them, "
+                             "and the Log says so.", False))
+            if f["comments"]:
+                bits.append(("The file holds // comments, which a rewrite would lose, so Save does not write it. Change it in an editor.", True))
+            elif f.get("twice"):
+                names = ", ".join(f'"{n}"' for n in f["twice"])
+                bits.append((f"The file writes {names} twice in one place. The last one counts, for Basalt and here, and a Save from here "
+                             "keeps only that one.", True))
+            elif f.get("relaid"):
+                bits.append(("The file is laid out by hand. A Save from here keeps every value and writes the file in the plain layout, one "
+                             "setting on each line.", False))
+            if f.get("cards"):                               # said once, then one line for each thing that is wrong
+                bits.append(("Basalt would refuse to start with the file as it is:" + "".join(f"\n– {sentence}" for sentence in f["cards"]), True))
+            if f.get("odd"):
+                bits.append(("The file gives " + ", ".join(f["odd"]) + " a value its field here cannot show. It stays in the file as it is "
+                             "unless you change the field.", True))
+            if f.get("changed_under"):
+                bits.append(("The file was changed by another program while you made changes here. Save puts your changes into the file as it is now.", True))
+            started = self.sample.get("server_started") if self.sample.get("server") == "basalt" else None
+            if started and f["mtime"] and f["mtime"] > started + 1:
+                clock = lambda at: time.strftime("%H:%M" if time.time() - at < 20 * 3600 else "%Y-%m-%d %H:%M", time.localtime(at))
+                bits.append((f"The file was changed at {clock(f['mtime'])}, after Basalt started ({clock(started)}), so Basalt still runs with "
+                             "the settings it started with. Press \"Restart with these settings\" to use the file's.", True))
+        if self.moved_from:
+            bits.append((f"Basalt still serves on port {serverctl.port_of(self.moved_from)} until it is restarted.", True))
+        warn = self.colours["warn"]
+        lines = lambda s: html.escape(s, quote=False).replace("\n", "<br>")
+        text = ""
+        for i, (s, bad) in enumerate(bits):                  # after a list of lines the next sentence starts on a line of its own
+            text += ("" if not i else "<br>" if "\n" in bits[i - 1][0] else " ") + (f'<span style="color:{warn}">{lines(s)}</span>' if bad else lines(s))
+        if text != self.settings_note.text():
+            self.settings_note.setText(text)
+
+    def save_basalt_settings(self) -> bool:
+        """Writes the changed Basalt settings into Basalt's config file. False: nothing was written, and the Log tab says why."""
+        edits, other = self.basalt_edits(), self.basalt_other_edits()
+        if not (edits or other) or not self.bfile.get("seen"):
+            return True
+        path = self.bfile["seen"][0]
+        old_url = self.url()
+        result = basaltconf.save(path, self.bopts, edits, entry=self.bentry, other=other, cards=self.card_count(), known=self.bnames)
+        if not result["ok"]:
+            self.say(f"Basalt's settings were not saved; its config file is as it was. {result['problem']}", "warn")
+            return False
+        if result["changes"]:
+            self.basalt_written = True
+            self.say(f"Wrote Basalt's config file {paths.short(path)}: " + "; ".join(result["changes"]) +
+                     f". The file as it was is kept beside it as {result['copy'].name}; \"Put the file back as it was\" on the Settings tab brings it back.")
+            for sentence in result.get("unchecked") or []:   # written, but not everything about it could be checked
+                self.say(sentence, "warn")
+            new_url = serverctl.url_for(self.collect(), self.opts)
+            if new_url != old_url and self.held(old_url) == "basalt":
+                self.moved_from = old_url
+        self.load_basalt_values(force=True)
+        return True
 
     def refresh_basalt_note(self, cfg: dict):
-        """One line under the Basalt fields: what the launcher found in them."""
-        b, bits = cfg["basalt"], []
+        """One line under the Basalt fields: what the launcher found in them. What is wrong or not confirmed stands out."""
+        b, bits = cfg["basalt"], []                          # bits: (a sentence, whether it is a warning)
+        by_service = b["how"] == "systemd" and bool(b["unit"])
+        named = self.unit_named(b) if by_service else ()
+        if by_service:
+            seen = self.unit_seen if self.unit_seen.get("unit") == b["unit"] else {}
+            if named:
+                words = [basalt.UNIT_FIELDS[k] for k in named]
+                bits.append((f"Read from {b['unit']}: it starts Basalt with " + (", ".join(words[:-1]) + " and " + words[-1] if len(words) > 1 else words[0])
+                             + " shown above.", False))
+            else:
+                why = "has not been read yet" if not seen else "could not be read" if not seen["read"] else "does not say what it starts Basalt with"
+                bits.append((f"{b['unit']} {why}, so the folder and files above are the saved ones and are not confirmed.", True))
         program = basalt.find_program(b["folder"])
         if b["folder"] or b["how"] == "command":
-            bits.append(f"Found {paths.short(program)}." if program else
-                        ("There is no bin/basalt in that folder." if b["folder"] else "Choose Basalt's program folder."))
+            bits.append((f"Found {paths.short(program)}.", False) if program else
+                        (("There is no bin/basalt in that folder.", True) if b["folder"] else ("Choose Basalt's program folder.", False)))
         if b["config"]:
             conf = basalt.read_config(b["config"])
             if conf["ok"]:
-                bits.append(f"The config serves {', '.join(conf['models']) or 'a model'}" + (f" on port {conf['port']}." if conf["port"] else
-                            f". It names no port, so the port on the Settings tab ({self.cfg['values'].get('port', 8080)}) is used."))
+                bits.append((f"The config serves {', '.join(conf['models']) or 'a model'}" + (f" on port {conf['port']}." if conf["port"] else
+                             f". It names no port, so the port on the Settings tab ({self.cfg['values'].get('port', 8080)}) is used."), False))
+                if by_service and named and "config" not in named:
+                    bits.append((f"{b['unit']} does not name a config file, so this one is not confirmed.", True))
+            elif conf["missing"]:
+                bits.append((f"The config file is not there: {paths.short(b['config'])}. " +
+                             (f"{b['unit']} names it, so Basalt cannot start until that file is back or the service names another."
+                              if "config" in named else "It was moved or deleted. Choose the file Basalt starts with."), True))
             else:
-                bits.append(conf["problem"])
+                bits.append((conf["problem"], True))
         else:
-            bits.append("Choose Basalt's config file: the launcher reads Basalt's port from it.")
+            bits.append(("Choose Basalt's config file: the launcher reads Basalt's port from it.", False))
         if b["key_file"]:
-            bits.append("The API-key file is there." if Path(b["key_file"]).expanduser().is_file() else "The API-key file is not there.")
-        self.basalt_note.setText(" ".join(bits))
+            bits.append(("The API-key file is there.", False) if Path(b["key_file"]).expanduser().is_file() else ("The API-key file is not there.", True))
+        warn = self.colours["warn"]
+        self.basalt_note.setText(" ".join(f'<span style="color:{warn}">{html.escape(text, quote=False)}</span>' if bad else html.escape(text, quote=False)
+                                          for text, bad in bits))
         built = basalt.direct_command(dict(cfg, basalt=dict(b, command="")))
         self.basalt_command_edit.setPlaceholderText(command.printable(built) if built else "for example /path/to/basalt/bin/basalt serve --config basalt.json")
 
-    def on_fill_from_unit(self):
-        """Reads the systemd service's own file and fills in the Basalt fields it names. One short program, never two."""
-        unit = self.basalt_unit_edit.text().strip()
-        if not unit:
+    def unit_named(self, b: dict) -> tuple:
+        """The Basalt fields that the service in the boxes was last seen to name itself; () while that is not known."""
+        seen = self.unit_seen
+        return seen.get("keys", ()) if b["how"] == "systemd" and b["unit"] and seen.get("unit") == b["unit"] else ()
+
+    def lock_unit_boxes(self, b: dict):
+        """What the service names cannot be typed over: the service decides it, and a different path here would only
+        mislead. Everything is free again with another service name, or when a command starts Basalt."""
+        named = self.unit_named(b)
+        for key, (edit, button) in self.unit_boxes.items():
+            locked = key in named
+            if edit.isReadOnly() != locked:
+                edit.setReadOnly(locked)
+                button.setEnabled(not locked)
+                edit.setToolTip(f"Read from {b['unit']}. To change it, change the service." if locked else "")
+
+    def on_tab(self, index: int):
+        if index == TABS.index("settings") and not self.loading:
+            self.load_basalt_values()                        # the file may have been changed in an editor meanwhile
+        if index == TABS.index("setup") and not self.loading:
+            self.refresh_preview()                           # the files may have changed since this tab was last looked at
+            self.ask_unit()
+
+    def changeEvent(self, event):
+        """Back at the launcher from another program (a terminal, an editor): the Setup tab looks at the files again."""
+        super().changeEvent(event)
+        if event.type() == QEvent.ActivationChange and self.isActiveWindow() and hasattr(self, "sampler"):
+            self.on_tab(self.tabs.currentIndex())
+
+    def ask_unit(self, by_hand: bool = False):
+        """While Basalt is started by a systemd service, that service's own file says which folder, config, key file and
+        log Basalt gets, so the launcher asks systemd for it (systemctl --user cat): one short program in a thread,
+        never two at once, and not again within a few seconds unless a button asked."""
+        cfg = self.collect()
+        unit = cfg["basalt"]["unit"]
+        if by_hand and not unit:
             self.say("Enter the name of the service first, for example basalt.service.", "warn")
             return
-        cmd = basalt.unit_command({"basalt": {"unit": unit}}, "cat")
+        if cfg["server"] != "basalt" or cfg["basalt"]["how"] != "systemd" or not unit:
+            return
+        now = time.time()
+        if not by_hand and self.unit_asked[0] == unit and now - self.unit_asked[1] < UNIT_ASK_EVERY:
+            return
+        self.unit_asked = (unit, now)
 
         def work():
-            try:
-                code, out = self.runner.capture(cmd, timeout=15, job="unit-cat")
-            except Busy:
-                return
-            self.bridge.unit.emit(unit, code, out)
+            answer = serverctl.ask_unit(cfg, self.runner)
+            if answer is not None:
+                self.bridge.unit.emit(unit, answer[0], answer[1], by_hand)
         threading.Thread(target=work, daemon=True, name="unit-cat").start()
 
-    def on_unit(self, unit: str, code: int, out: str):
+    def on_unit(self, unit: str, code: int, out: str, by_hand: bool):
+        """The service's file has been read. What it names goes into the boxes; where the saved settings said something
+        else they were out of date, so they are corrected and saved, and the Log tab says what changed."""
+        shown = self.collect()["basalt"]
+        if shown["unit"] != unit or shown["how"] != "systemd":
+            return                                           # an answer about a service the boxes no longer name
         found = basalt.fields_from_unit(out) if code == 0 else {}
+        self.unit_seen = {"unit": unit, "read": code == 0, "keys": tuple(k for k in basalt.UNIT_FIELDS if found.get(k))}
         if not found:
-            self.say(f"systemd has no user service {unit} that starts Basalt. Check the name with: systemctl --user list-units 'basalt*'", "warn")
+            if by_hand:
+                self.say(f"systemd has no user service {unit} that starts Basalt. Check the name with: systemctl --user list-units 'basalt*'", "warn")
+            self.refresh_preview()
             return
-        edits = {"folder": self.basalt_folder_edit, "config": self.basalt_config_edit, "key_file": self.basalt_key_edit, "log": self.basalt_log_edit}
-        for key, value in found.items():
-            edits[key].setText(value)
-        said = {"folder": "the program folder", "config": "the config file", "key_file": "the API-key file", "log": "the log file"}
-        self.say(f"Filled in from {unit}: " + ", ".join(said[k] for k in found) + ". Press Save to keep them.")
+        saved = self.cfg["basalt"]
+        ours = saved.get("how") == "systemd" and saved.get("unit", "").strip() == unit      # the saved setup is this service
+        _b, in_boxes = basalt.follow_unit(shown, found)
+        was_loading, self.loading = self.loading, self.loading or ours                    # following the service is no edit
+        try:
+            for key, (_was, now) in in_boxes.items():
+                self.unit_boxes[key][0].setText(now)
+        finally:
+            self.loading = was_loading
+        if ours:
+            followed, changes = basalt.follow_unit(saved, found)
+            if changes:
+                self.cfg["basalt"] = followed
+                self.save_cfg()
+                self.push_target()
+                self.show_status()
+                self.say(basalt.drift_text(unit, changes, paths.short), "warn" if any(was for was, _now in changes.values()) else "launcher")
+            elif by_hand:
+                self.say(f"{unit} was read again. The Setup tab shows what it starts Basalt with.")
+        elif in_boxes or by_hand:
+            self.say(f"Read from {unit}: " + ", ".join(basalt.UNIT_FIELDS[k] for k in found) + ". Press Save to keep this service.")
+        self.refresh_preview()
 
     def pick_into(self, edit: QLineEdit, folder: bool):
         start = edit.text() or str(Path.home())
@@ -1185,7 +1604,9 @@ class MainWindow(QMainWindow):
 
     def refresh_preview(self):
         cfg = self.collect()
+        self.lock_unit_boxes(cfg["basalt"])
         self.refresh_basalt_note(cfg)
+        self.load_basalt_values()
         if cfg["server"] == "basalt":
             self.preview.setText(basalt.start_text(cfg))
         elif not cfg.get("strata_command"):
@@ -1393,8 +1814,9 @@ class MainWindow(QMainWindow):
         ours = basalt.is_ours(self.chosen(), self.held())   # Start and Stop never reach the server the launcher is not set to
         self.btn_save.setEnabled(not busy and self.dirty)
         self.btn_start.setEnabled(not busy)
-        self.btn_start.setText("Restart with these settings" if self.running and ours else "Start")
-        self.btn_stop.setEnabled(not busy and self.running and ours)
+        left = bool(self.moved_from) and self.chosen() == "basalt"      # Basalt still serves where it did before its port was changed
+        self.btn_start.setText("Restart with these settings" if (self.running and ours) or left else "Start")
+        self.btn_stop.setEnabled(not busy and ((self.running and ours) or left))
         self.btn_open.setEnabled(bool(self.sample.get("health")))
         h = self.sample.get("health") or {}
         self.btn_key.setVisible(bool(h.get("api_key")))
@@ -1402,13 +1824,18 @@ class MainWindow(QMainWindow):
         self.btn_strata_update.setEnabled(not busy)
         self.btn_strata_check.setEnabled(not busy and bool(self.cfg.get("strata_command")))
 
-    def on_save(self, *_):
+    def on_save(self, *_) -> bool:
+        """Saves the launcher's settings and, while Basalt is chosen, writes the changed Basalt settings into Basalt's
+        config file. False: that file could not be written (the Log tab says why), so a start must not go on."""
         self.cfg = self.collect()
         self.save_cfg()
-        self.dirty = False
+        ok = self.save_basalt_settings() if self.cfg["server"] == "basalt" else True
+        self.dirty = not ok
         self.push_target()
-        self.say("Settings saved. They take effect at the next Start.")
+        if ok:
+            self.say("Settings saved. They take effect at the next Start.")
         self.refresh_buttons()
+        return ok
 
     def on_defaults(self):
         for key, (s, _w) in self.fields.items():
@@ -1431,6 +1858,14 @@ class MainWindow(QMainWindow):
         if why:
             self.say(why, "warn")
             self.tabs.setCurrentIndex(TABS.index("setup"))
+            return False
+        wrong = options.problems(self.opts, cfg["values"])   # what Strata would refuse, said before anything is stopped or started
+        if wrong:
+            self.say("Nothing was started. " + " ".join(wrong) + " Change it on the Settings tab.", "warn")
+            return False
+        why = batch_problem(command.launch_command(cfg, self.opts))
+        if why:
+            self.say("Nothing was started. " + why, "warn")
             return False
         return True
 
@@ -1459,11 +1894,33 @@ class MainWindow(QMainWindow):
             self.stopped_at = time.time() + 1.5
         if message:
             self.say(message, "launcher" if ok else "error")
+        if name == "Starting…" and ok and message.startswith("Strata is ready"):
+            self.reset_once()
         self.show_status()
+        self.refresh_preview()                               # a start or stop may have changed what the Setup tab's check line says
         if name.startswith("Updating"):
             self.load_info()                                 # the version line on the Setup tab
         if not self.isActiveWindow():
             QApplication.alert(self)
+
+    def reset_once(self):
+        """After a start that worked: the switches that are for one start only ("once", such as "Make a new API key")
+        go off again and are saved so, so the next start does not repeat them."""
+        done = [s["label"] for key, (s, _w) in self.fields.items() if s.get("once") and s["type"] == "switch" and self.get_field(key)]
+        if not done:
+            return
+        was, self.loading = self.loading, True
+        try:
+            for key, (s, _w) in self.fields.items():
+                if s.get("once") and s["type"] == "switch":
+                    self.set_field(key, False)
+                    self.cfg["values"][key] = False
+        finally:
+            self.loading = was
+        self.save_cfg()
+        self.say(("\"" + "\", \"".join(done) + "\"") + (" was" if len(done) == 1 else " were") + " for this one start and "
+                 + ("is" if len(done) == 1 else "are") + " off again.")
+        self.refresh_preview()
 
     def _plan(self, cfg) -> dict | None:
         _code, out = self.runner.capture(command.plan_command(cfg, self.opts), timeout=120, job="plan")
@@ -1499,10 +1956,12 @@ class MainWindow(QMainWindow):
         if why:
             self.say(why, "warn")
             return
-        self.on_save()
+        if not self.on_save():
+            return
         cfg = dict(self.cfg)
         if chosen == "basalt":
-            self.start_basalt(cfg, url, port)
+            url = serverctl.url_for(cfg, self.opts)          # Save may have written another port into Basalt's config file
+            self.start_basalt(cfg, url, serverctl.port_of(url))
             return
         if not confirmed:
             self.say("Starting. Strata is asked for its plan first.")
@@ -1536,16 +1995,32 @@ class MainWindow(QMainWindow):
         self.action("Starting…", work)
 
     def start_basalt(self, cfg: dict, url: str, port):
-        restart = self.held(url) == "basalt"
+        left = self.moved_from if self.moved_from != url else ""
+        restart = self.held(url) == "basalt" or bool(left)
         self.say(("Restarting Basalt" if restart else "Starting Basalt") +
                  (f" through systemd ({cfg['basalt']['unit']})." if cfg["basalt"]["how"] == "systemd" else "."))
 
         def work():
+            nonlocal cfg, url, port
+            answer = serverctl.ask_unit(cfg, self.runner)    # the service says which config (and so which port) Basalt gets
+            if answer is not None:
+                self.bridge.unit.emit(cfg["basalt"]["unit"].strip(), answer[0], answer[1], False)
+                cfg, changes = serverctl.follow_unit(cfg, answer)
+                if changes:
+                    url = serverctl.url_for(cfg, self.opts)
+                    port = serverctl.port_of(url)
             held = serverctl.holder(url)                     # asked again now: the port may have changed hands
             why = basalt.start_refusal("basalt", held, port)
             if why:
                 return False, why
-            ok, message = self.basalt_ctl.start(cfg, url, self.say_launch, restart=held == "basalt")
+            ok, message = self.basalt_ctl.start(cfg, url, self.say_launch, restart=held == "basalt", left=left)
+            if left and serverctl.holder(left) != "basalt":
+                self.moved_from = ""
+            if ok:
+                self.basalt_written = False
+            elif self.basalt_written:
+                message += (" Basalt's config file was changed from here since Basalt last started. \"Put the file back as it was\" on the "
+                            "Settings tab undoes the last change; then press Start again.")
             self.sampler.nudge()
             return ok, message
         self.action("Starting…", work)
@@ -1570,6 +2045,8 @@ class MainWindow(QMainWindow):
         wanted = self.collect()                              # the Basalt fields as the Setup tab shows them
         cfg["server"], cfg["basalt"] = wanted["server"], wanted["basalt"]
         url = serverctl.url_for(cfg, self.opts)
+        if cfg["server"] == "basalt" and self.moved_from:
+            url = self.moved_from                            # Basalt still serves where it did before its port was changed here
         port = serverctl.port_of(url)
         why = basalt.stop_refusal(cfg["server"], self.held(url), port)
         if why:
@@ -1582,7 +2059,10 @@ class MainWindow(QMainWindow):
                 why = basalt.stop_refusal("basalt", serverctl.holder(url), port)
                 if why:
                     return False, why
-                return self.basalt_ctl.stop(cfg, url, self.say_launch)
+                ok, message = self.basalt_ctl.stop(cfg, url, self.say_launch)
+                if ok:
+                    self.moved_from = ""
+                return ok, message
             self.action("Stopping…", stop_basalt)
             return
         if not cfg.get("strata_command"):
@@ -1634,6 +2114,8 @@ class MainWindow(QMainWindow):
                 self.cfg["engine_log"] = found
                 self.save_cfg()
             self.refresh_live(s)
+            self.load_basalt_values()                        # one stat: follows the file when an editor changed it
+            self.refresh_settings_note()
             if self.start_wanted:
                 self.start_wanted = False
                 if not s.get("health") and not s.get("engine_pid"):
@@ -1670,9 +2152,11 @@ class MainWindow(QMainWindow):
         held = self.held(url)
         if self.was_ready and state["kind"] == "unloaded" and not self.busy:
             self.was_ready = False                           # the server still answers, but its model is gone
-            self.say(f"{self.server_name(held)} still answers at {url}, but its model is no longer loaded: its engine ended. "
-                     f"{self.server_name(held)}'s messages on the Log tab may say why.", "error")
+            why = f"{self.server_name(held)}'s messages on the Log tab may say why its engine ended."
+            self.say(f"{self.server_name(held)}'s engine ended, so its model is no longer loaded. {why}", "error", under=why)    # the status says the rest
         if state["kind"] in ("idle", "busy") and not self.busy and s.get("at", 0) > self.stopped_at:
+            if not self.was_ready and held == "basalt":
+                self.ask_unit()                              # a Basalt that just came up may have been started with other files
             self.was_ready = True
             self.last_seen = held
         self.running = now_running
@@ -1688,7 +2172,7 @@ class MainWindow(QMainWindow):
             title, sub, colour = self.busy, waiting, c["warning"]
         elif state["kind"] in ("idle", "busy"):
             title = (state["phase"].capitalize() + "…") if state["kind"] == "busy" else "Running"
-            sub = f'{who}: {html.escape(state["model"])} at <a href="{html.escape(url)}/" style="color:{c["accent"]}">{html.escape(url)}</a>'
+            sub = f'{who + ": " if who else ""}{html.escape(state["model"])} at <a href="{html.escape(url)}/" style="color:{c["accent"]}">{html.escape(url)}</a>'
             if self.cfg["values"].get("access") not in (None, "", "local") and held != "basalt":
                 sub += "  ·  open beyond this computer"
             if state["api_key"]:
@@ -1715,7 +2199,7 @@ class MainWindow(QMainWindow):
         elif self.chosen() == "strata" and not self.cfg.get("strata_command"):
             title, sub, colour = "Not set up yet", "Open the Setup tab and choose where Strata is.", c["dim"]
         else:
-            title, sub, colour = "Stopped", "Press Start to load the model.", c["dim"]
+            title, sub, colour = "Stopped", f"{basalt.name(self.chosen())} is not running. Press Start to load the model.", c["dim"]
         self.status_title.setText(title)
         if self.shown_sub != sub:                            # setting the same text again would drop a text selection
             self.shown_sub = sub
@@ -1746,7 +2230,7 @@ class MainWindow(QMainWindow):
                     "count": (f"{summary['count']:,}", "in this run"), "tokens": (f"{summary['tokens']:,}", "in this run"),
                     "drafts": (f"{summary['drafts']:.0f}%" if summary["drafts"] is not None else "-", "last answer"),
                     "hit": (f"{summary['hit']:.1f}%" if summary["hit"] is not None else "-",
-                            f"1st card; {summary['other']:.0f}% from elsewhere" if summary["other"] is not None else "1st card")}
+                            f"main card; {summary['other']:.0f}% from elsewhere" if summary["other"] is not None else "main card")}
             self.chart_caption.setText(f"Speed of the last {plural(len(hist), 'answer')}, newest on the right"
                                        f"   ·   highest {max(hist):.0f} tok/s   ·   lowest {min(hist):.0f} tok/s")
             self.chart.set_data(hist, self.colours)
@@ -1766,12 +2250,12 @@ class MainWindow(QMainWindow):
         context = getattr(run, "context", None) or eng.get("max_context")
         slots = getattr(run, "slots", None) if getattr(run, "context", None) else eng.get("conversation_cache_slots")
         self.run_rows["context"].setText(f"{context // 1024}K tokens" + (f", {plural(slots, 'slot')}" if slots else "") if context else "-")
-        parts = [f"{n} {g:.1f}" for g, n in ((getattr(run, "gpu0_gib", None), "1st card"), (getattr(run, "gpu1_gib", None), "2nd card"),
-                                             (getattr(run, "ram_gib", None), "RAM")) if g]
-        total = getattr(run, "total_gib", None)
-        self.run_rows["model"].setText(((f"{total:.1f} GiB = " if total else "") + " + ".join(parts) + " GiB") if parts else "-")
-        pcie = getattr(run, "pcie", None) or eng.get("link_gbps")
-        self.run_rows["link"].setText(f"{pcie:.1f} GB/s" if pcie else "-")
+        self.run_rows["model"].setText(model_parts(s, run))
+        self.run_rows["link"].setText(link_speeds(s, run))
+        strata_only = self.run_row_widgets["watch"]          # Basalt has no such checks: the row is Strata's alone
+        if strata_only.isHidden() != (eng.get("server") == "basalt"):
+            strata_only.setVisible(eng.get("server") != "basalt")
+            self.run_card.tidy()
         checks = getattr(run, "checks", 0)
         self.run_rows["watch"].setText(f"{checks:,} one-token checks, not counted as answers" if checks else "-")
         return summary
@@ -1783,7 +2267,9 @@ class MainWindow(QMainWindow):
         state = live_state(s)
         summary = self.refresh_answers(s)
         gpus = cards(s)
-        bits = [f"{g['name']}: {g['used'] / 1024:.1f} of {g['total'] / 1024:.0f} GiB" for g in gpus if g.get("used") is not None]
+        several = len(gpus) > 1                              # then each card goes by its number: two cards may have the same name
+        bits = [(f"Card {g.get('index', i)}" if several else g["name"]) + f": {g['used'] / 1024:.1f} of {g['total'] / 1024:.0f} GiB"
+                for i, g in enumerate(gpus) if g.get("used") is not None]
         if s.get("ram_avail") is not None:
             bits.append(f"RAM free: {s['ram_avail']:.0f} of {s['ram_total']:.0f} GiB")
         self.memory_line.setText("   ·   ".join(bits))
@@ -1794,7 +2280,7 @@ class MainWindow(QMainWindow):
         t = self.now_tiles
         if state["kind"] in ("stopped", "loading", "unloaded"):
             t["state"].set({"stopped": "Stopped", "loading": "Loading", "unloaded": "Not loaded"}[state["kind"]],
-                           "the server answers, its engine does not" if state["kind"] == "unloaded" else "")
+                           "its engine is not running" if state["kind"] == "unloaded" else "")
             t["speed"].set("-", "")
             self.refresh_idle_speed(summary)
         elif state["kind"] == "busy":
@@ -1838,7 +2324,7 @@ class MainWindow(QMainWindow):
     def refresh_memory(self, s: dict):
         c = self.colours
         seen = set()
-        for name, total, segs in memory_picture(s, s.get("run")):
+        for name, total, segs in memory_picture(s, s.get("run"), self.strata_cards()):
             seen.add(name)
             if name not in self.mem_bars:
                 title, bar, legend = label("", "rowTitle"), SegmentBar(), label("", "caption", wrap=True, rich=True)
@@ -1860,6 +2346,8 @@ class MainWindow(QMainWindow):
 
     def meter(self, key: str, title: str, order: tuple = (9,)) -> Meter:
         """The hardware row with this key. A new row is put in its place: cards first, then processor, RAM, swap, drives."""
+        if key in self.hw_rows and self.hw_rows[key].title.text() != title:
+            self.hw_rows[key].title.setText(title)           # a second card of the same make turned up: both get their number
         if key not in self.hw_rows:
             self.hw_rows[key] = Meter(title)
             self.hw_order[key] = order
@@ -1878,11 +2366,12 @@ class MainWindow(QMainWindow):
 
     def refresh_hardware(self, s: dict, gpus: list):
         for g in gpus:
+            name = f"Card {g['index']} · {g['name']}" if len(gpus) > 1 else g["name"]      # as the memory bars name them
             if g.get("used") is not None:
-                self.meter(f"gpu{g['index']}m", f"{g['name']} memory", (0, g["index"], 0)).set(g["used"] / g["total"], f"{g['used'] / 1024:.1f} of {g['total'] / 1024:.1f} GiB")
+                self.meter(f"gpu{g['index']}m", f"{name} memory", (0, g["index"], 0)).set(g["used"] / g["total"], f"{g['used'] / 1024:.1f} of {g['total'] / 1024:.1f} GiB")
             extra = [f"{g['temp']:.0f} °C" if g.get("temp") is not None else "", f"{g['power']:.0f} W" if g.get("power") is not None else ""]
             if g.get("util") is not None:
-                self.meter(f"gpu{g['index']}u", f"{g['name']} load", (0, g["index"], 1)).set(g["util"] / 100.0, f"{g['util']:.0f}%", "  ·  ".join(x for x in extra if x))
+                self.meter(f"gpu{g['index']}u", f"{name} load", (0, g["index"], 1)).set(g["util"] / 100.0, f"{g['util']:.0f}%", "  ·  ".join(x for x in extra if x))
         if s.get("cpu_pct") is not None:
             name = ((s.get("metrics") or {}).get("hardware_static") or {}).get("cpu_name")
             self.meter("cpu", "Processor load", (1,)).set(s["cpu_pct"] / 100.0, f"{s['cpu_pct']:.0f}%", str(name) if name else None)

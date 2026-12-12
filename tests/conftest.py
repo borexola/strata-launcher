@@ -1,12 +1,30 @@
+import atexit
 import json
 import os
+import shutil
 import socket
 import sys
+import tempfile
 from pathlib import Path
 
 import pytest
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+
+# The whole test run lives in a home folder of its own, set before anything of the launcher is loaded. Each test also
+# gets its own settings folder (fake_env), but that one is taken away again when the test ends, and whatever runs after
+# that moment (a window closed late saves its size into the settings file it finds) would land in the real settings of
+# the person running the tests. It did: until 2026-12-11 every full run rewrote the window size and the log switches in
+# the real settings file. With this, "the real folder" of a test run is a scratch folder that is deleted at the end.
+REAL_HOME = Path.home()
+SANDBOX = Path(tempfile.mkdtemp(prefix="strata-launcher-tests-"))
+atexit.register(shutil.rmtree, SANDBOX, ignore_errors=True)
+for _name, _folder in (("STRATA_LAUNCHER_CONFIG_DIR", "settings"), ("XDG_CONFIG_HOME", "xdg-config"), ("XDG_DATA_HOME", "xdg-data"),
+                       ("XDG_STATE_HOME", "xdg-state"), ("APPDATA", "appdata"), ("LOCALAPPDATA", "localappdata")):
+    os.environ[_name] = str(SANDBOX / _folder)
+if os.name != "nt":
+    os.environ["HOME"] = str(SANDBOX / "home")              # Windows programs need the real profile folder; APPDATA above is what the launcher reads there
+    (SANDBOX / "home").mkdir()
 
 ROOT = Path(__file__).resolve().parent.parent
 FAKE = ROOT / "tools" / "fake_strata"
@@ -29,9 +47,7 @@ def pytest_sessionfinish(session, exitstatus):
         w.close()
         w.deleteLater()
     end = time.time() + 5
-    while time.time() < end and any(t.name in ("sampler", "gpu", "action", "info", "why", "copy-key", "strata-update-check", "update-check",
-                                                                "unit-cat", "follow")
-                                    for t in threading.enumerate()):
+    while time.time() < end and any(t.name in WINDOW_THREADS for t in threading.enumerate()):
         app.processEvents()
         time.sleep(0.05)
     app.processEvents()
@@ -40,10 +56,78 @@ def pytest_sessionfinish(session, exitstatus):
     app.shutdown()
 
 
+WINDOW_THREADS = ("sampler", "gpu", "action", "info", "why", "copy-key", "strata-update-check", "update-check", "unit-cat", "follow")
+
+
+@pytest.fixture(autouse=True)
+def no_window_left_behind():
+    """Frees every window a test opened. A closed window is not a freed one: Qt keeps it, with its two thousand
+    parts, and restyles them all each time the next window opens. Left alone, every window of a test run opens slower
+    than the one before, and a run of all tests takes several times as long."""
+    yield
+    if "PySide6.QtWidgets" not in sys.modules:
+        return
+    import threading
+    import time
+
+    from PySide6.QtCore import QCoreApplication, QEvent
+    from PySide6.QtWidgets import QApplication
+    app = QApplication.instance()
+    if app is None or not app.topLevelWidgets():
+        return
+    for w in app.topLevelWidgets():
+        w.close()
+    end = time.time() + 5                                    # a window's helper threads end by themselves once it is closed
+    while time.time() < end and any(t.name in WINDOW_THREADS for t in threading.enumerate()):
+        app.processEvents()
+        time.sleep(0.02)
+    for w in app.topLevelWidgets():
+        w.deleteLater()
+    QCoreApplication.sendPostedEvents(None, QEvent.DeferredDelete)
+    app.processEvents()
+
+
+TEST_PORTS: set[int] = set()                               # the ports this test run chose for its own stand-ins
+
+
 def free_port() -> int:
     with socket.socket() as s:
         s.bind(("127.0.0.1", 0))
-        return s.getsockname()[1]
+        port = s.getsockname()[1]
+    TEST_PORTS.add(port)
+    return port
+
+
+@pytest.fixture(autouse=True)
+def only_stand_in_servers(monkeypatch):
+    """A test talks only to the stand-ins it started itself. The computer that runs the tests may have a real server
+    of its own (a real Basalt on the default port 8080, say); a window that a test opens would find it, set itself to
+    it, read its key file and ask it for figures. So for every test: a connection to a port the test run did not
+    choose with free_port() is refused as if nothing listened there, and no program is found by such a port."""
+    import threading
+    inside_pair = threading.local()                          # Windows builds socket.socketpair() from a connection to itself
+    real_pair = socket.socketpair
+
+    def pair(*args, **kwargs):
+        inside_pair.yes = True
+        try:
+            return real_pair(*args, **kwargs)
+        finally:
+            inside_pair.yes = False
+    monkeypatch.setattr(socket, "socketpair", pair)
+
+    def guarded(real):
+        def connect(self, address, *rest):
+            if (isinstance(address, tuple) and len(address) >= 2 and isinstance(address[1], int) and address[1] not in TEST_PORTS
+                    and not getattr(inside_pair, "yes", False)):
+                raise ConnectionRefusedError(111, f"tests do not connect to port {address[1]}: it is not one of their own")
+            return real(self, address, *rest)
+        return connect
+    monkeypatch.setattr(socket.socket, "connect", guarded(socket.socket.connect))
+    monkeypatch.setattr(socket.socket, "connect_ex", guarded(socket.socket.connect_ex))
+    from strata_launcher import serverctl
+    real_processes = serverctl.basalt_processes
+    monkeypatch.setattr(serverctl, "basalt_processes", lambda port: real_processes(port) if port in TEST_PORTS else [])
 
 
 @pytest.fixture

@@ -13,6 +13,7 @@ import sys
 import time
 from pathlib import Path
 
+from . import basaltconf
 from .command import printable, split_flags
 from .metrics import short_gpu
 from .paths import is_windows
@@ -99,11 +100,12 @@ _configs: dict[str, tuple[float, dict]] = {}
 
 
 def read_config(path) -> dict:
-    """What the launcher needs from Basalt's config file: {"ok", "problem", "port", "host", "models", "model_files"}.
+    """What the launcher needs from Basalt's config file: {"ok", "problem", "missing", "port", "host", "models",
+    "model_files"}. "missing": the file is not there (it was moved or deleted, or the path is wrong).
 
     The answer is kept until the file changes, so the window may ask every second.
     """
-    out = {"ok": False, "problem": "", "port": None, "host": "", "models": [], "model_files": []}
+    out = {"ok": False, "problem": "", "missing": False, "port": None, "host": "", "models": [], "model_files": []}
     if not path:
         out["problem"] = "No config file is chosen."
         return out
@@ -111,14 +113,13 @@ def read_config(path) -> dict:
     try:
         stamp = p.stat().st_mtime
     except OSError:
-        out["problem"] = "The config file is not there."
+        out["problem"], out["missing"] = "The config file is not there.", True
         return out
     kept = _configs.get(str(p))
     if kept and kept[0] == stamp:
         return dict(kept[1])
-    import json
     try:
-        data = json.loads(p.read_text(encoding="utf-8"))
+        data = basaltconf.parse(p.read_text(encoding="utf-8"))
     except (OSError, ValueError) as e:
         out["problem"] = f"The config file could not be read ({e})."
         return out
@@ -207,27 +208,72 @@ def flag(words: list[str], name_: str) -> str | None:
     return None
 
 
-def fields_from_unit(text: str) -> dict:
-    """The Setup tab's Basalt fields that a systemd unit tells: {"folder", "config", "key_file", "log"}; only those found."""
+def plain(value: str, home: str | None = None) -> str | None:
+    """A path as a systemd unit writes it, as a plain path: %h is the home folder and %% a percent sign. None when it
+    holds something only systemd can fill in (another % placeholder, or a $VARIABLE)."""
+    text = value.replace("%%", "\0").replace("%h", home or str(Path.home()))
+    return None if "%" in text or "$" in text else text.replace("\0", "%")
+
+
+def fields_from_unit(text: str, home: str | None = None) -> dict:
+    """The Setup tab's Basalt fields that a systemd unit tells: {"folder", "config", "key_file", "log"}; only those found.
+    A path the launcher cannot work out for certain is left out, never guessed."""
     unit = parse_unit(text)
     words, out = unit["exec"], {}
     if not words:
         return out
-    cwd = Path(unit["cwd"]).expanduser() if unit["cwd"] and unit["cwd"] != "~" else None
+    cwd_text = plain(unit["cwd"], home) if unit["cwd"] and unit["cwd"] != "~" else None
+    cwd = Path(cwd_text).expanduser() if cwd_text else None
+    cwd_unknown = bool(unit["cwd"]) and unit["cwd"] != "~" and cwd_text is None
 
-    def absolute(value: str) -> str:
+    def absolute(value: str) -> str | None:
+        value = plain(value, home)
+        if value is None:
+            return None
         p = Path(value).expanduser()
-        return str(p if p.is_absolute() or cwd is None else cwd / p)
-    program = Path(absolute(words[0]))
-    if program.name.lower().split(".")[0] == "basalt":
+        if p.is_absolute() or cwd is None:
+            return None if cwd_unknown and not p.is_absolute() else str(p)
+        return str(cwd / p)
+    program = absolute(words[0])
+    if program and Path(program).name.lower().split(".")[0] == "basalt":
+        program = Path(program)
         out["folder"] = str(program.parent.parent if program.parent.name == "bin" else program.parent)
-    for key, name_ in (("config", "--config"), ("key_file", "--api-key-file")):
-        value = flag(words, name_)
+    for key, name_ in (("config", "--config"), ("key_file", "--api-key-file"), ("log", "")):
+        value = flag(words, name_) if name_ else unit["log"]
+        value = absolute(value) if value else None
         if value:
-            out[key] = absolute(value)
-    if unit["log"]:
-        out["log"] = absolute(unit["log"])
+            out[key] = value
     return out
+
+
+# What a unit can tell, in the words the window uses.
+UNIT_FIELDS = {"folder": "the program folder", "config": "the config file", "key_file": "the API-key file", "log": "the log file"}
+
+
+def same_path(a, b) -> bool:
+    def norm(v):
+        v = str(v or "").strip()
+        return os.path.normpath(os.path.expanduser(v)) if v else ""
+    return norm(a) == norm(b)
+
+
+def follow_unit(b: dict, found: dict) -> tuple[dict, dict]:
+    """The Basalt choices with the folder and files that its systemd unit names put in place of the saved ones: the
+    service is what starts Basalt, so its file is right and a saved path that differs is out of date.
+    Returns (the choices, {field: (the saved path, the service's path)} for each field that differed)."""
+    out, changes = dict(b), {}
+    for key in UNIT_FIELDS:
+        if found.get(key) and not same_path(b.get(key), found[key]):
+            changes[key] = (str(b.get(key) or ""), found[key])
+            out[key] = found[key]
+    return out, changes
+
+
+def drift_text(unit: str, changes: dict, short=str) -> str:
+    """One plain sentence about what the service starts Basalt with, where the launcher had something else."""
+    parts = [f"{UNIT_FIELDS[key]} {short(now)}" + (f" (the launcher had {short(was)})" if was else "")
+             for key, (was, now) in changes.items()]
+    return f"{unit} starts Basalt with " + ", ".join(parts) + ". The launcher now uses the same."
 
 
 def unit_command(cfg: dict, verb: str) -> list[str]:
@@ -308,7 +354,7 @@ def normalize(m, status=None) -> dict | None:
     hw = m.get("hardware") if isinstance(m.get("hardware"), dict) else {}
     static = m.get("hardware_static") if isinstance(m.get("hardware_static"), dict) else {}
     names = {g.get("index"): g.get("name") for g in static.get("gpus") or [] if isinstance(g, dict)}
-    cards, experts, kv, link = [], [], None, None
+    cards, experts, kv, link, by_card = [], [], None, None, {}
     for g in hw.get("gpus") or []:
         if not isinstance(g, dict) or not _num(g.get("mem_total")):
             continue
@@ -319,6 +365,10 @@ def normalize(m, status=None) -> dict | None:
                       "temp": _num(g.get("temp")), "power": _num(g.get("power"))})
         parts = g.get("vram_parts") if isinstance(g.get("vram_parts"), dict) else {}
         experts.append(_num(parts.get("experts")) or 0)
+        # Every card's own figures under its own number: the main card need not be the first one, nor card 0.
+        # Basalt numbers the cards as the driver does (NVML's index), and gives no parts for a card its engine does not use.
+        by_card[index] = {"model_mib": (_num(parts.get("experts")) or 0) / MIB, "kv_mib": (_num(parts.get("kv")) or 0) / MIB,
+                          "link_gbps": _num(g.get("h2d_gbps"))}
         if kv is None:
             kv = _num(parts.get("kv"))
         if link is None:
@@ -327,9 +377,14 @@ def normalize(m, status=None) -> dict | None:
     out_eng = {"model": eng.get("model"), "max_context": eng.get("max_context") or (status.get("context") or {}).get("native"),
                "version": status.get("engine") or eng.get("version"), "server": "basalt",
                "conversation_cache_slots": slots.get("total") or concurrency.get("serving")}
-    if experts and experts[0]:
-        out_eng["expert_cache_primary_mib"] = experts[0] / MIB
+    if experts and any(experts):
+        own = _num(eng.get("expert_cache_primary_mib"))      # Basalt's own figure for its main card, when it gives one
+        out_eng["expert_cache_primary_mib"] = own if own else max(experts) / MIB
         out_eng["expert_cache_mib"] = sum(experts) / MIB
+        out_eng["by_card"] = by_card
+    ram_parts = hw.get("ram_parts") if isinstance(hw.get("ram_parts"), dict) else {}
+    if _num(ram_parts.get("experts")):                       # the part of the model the engine keeps in RAM, in bytes
+        out_eng["ram_experts_mib"] = ram_parts["experts"] / MIB
     if kv:
         out_eng["slots_mib"] = kv / MIB
     if link:

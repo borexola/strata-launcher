@@ -3,11 +3,16 @@
 from __future__ import annotations
 
 import json
+import math
+import re
 from pathlib import Path
 
 from . import paths
 
 TYPES = ("choice", "number", "switch", "text")
+# What a value can be checked for before a start ("check"); see problems().
+CHECKS = ("card_list", "card_roles", "context", "whole", "number", "above_zero", "name_value", "no_spaces")
+ROLES = ("main", "helper", "off")
 DEFAULT_ADDRESS = "http://127.0.0.1:{port}"
 
 
@@ -27,6 +32,11 @@ def check_setting(s) -> str | None:
         return f"setting '{key}': 'type' must be one of {', '.join(TYPES)}"
     if not isinstance(s.get("label"), str) or not s["label"]:
         return f"setting '{key}': 'label' is missing"
+    if s.get("check") is not None and s["check"] not in CHECKS:
+        return f"setting '{key}': 'check' must be one of {', '.join(CHECKS)}"
+    not_with = s.get("not_with", [])
+    if not isinstance(not_with, list) or not all(isinstance(x, str) for x in not_with):
+        return f"setting '{key}': 'not_with' must be a list of keys"
     if kind == "switch":
         if not _flag_list(s.get("on", [])) or not _flag_list(s.get("off", [])):
             return f"setting '{key}': 'on' and 'off' must be lists of flags"
@@ -184,6 +194,92 @@ def clean_values(opts: dict, stored: dict | None) -> dict:
         if isinstance(stored, dict) and s["key"] in stored and valid(s, stored[s["key"]]):
             values[s["key"]] = stored[s["key"]]
     return values
+
+
+def _whole(text: str):
+    return int(text) if re.fullmatch(r"-?\d+", text) else None
+
+
+def value_problem(s: dict, value) -> str | None:
+    """One plain sentence when this value is not what the setting's 'check' asks for, else None. An empty value is
+    always fine: it adds no flag."""
+    check = s.get("check")
+    if not check or value is None or isinstance(value, bool):
+        return None
+    text = str(value).strip()
+    if not text:
+        return None
+    label = s["label"]
+    if check == "card_list":
+        numbers = [n.strip() for n in text.split(",")]       # "0 1" is not taken as a list: Strata would read it as card 1
+        if not all(n.isdigit() for n in numbers):
+            return f"{label}: \"{text}\" is not a card number like 0 or a list like 0,1."
+        twice = sorted({n for n in numbers if numbers.count(n) > 1})
+        return f"{label}: card {twice[0]} is listed twice." if twice else None
+    if check == "card_roles":
+        seen, mains = set(), 0
+        for part in text.replace(";", ",").split(","):
+            part = part.strip()
+            if not part:
+                continue
+            number, sep, role = part.replace(":", "=", 1).partition("=")
+            number, role = number.strip(), role.strip().lower()
+            if not sep or not number.isdigit() or role not in ROLES:
+                return f"{label}: \"{part}\" is not a card number and a role. Write each card as number=role with main, helper or off, for example 1=main,0=helper."
+            if number in seen:
+                return f"{label}: card {number} is named twice."
+            seen.add(number)
+            mains += role == "main"
+        if not seen:
+            return f"{label}: no card is named. Write for example 1=main,0=helper."
+        return f"{label}: only one card can be main." if mains > 1 else None
+    if check == "context":
+        m = re.fullmatch(r"(\d+(?:\.\d+)?)(k|m)?", text.lower().replace(" ", "").replace("_", "").replace(",", ""))
+        if not m:
+            return f"{label}: \"{text}\" is not a size. Use a number of tokens or a size such as 32k, 128k or 1m."
+        tokens = round(float(m.group(1)) * {"k": 1024, "m": 1024 * 1024, None: 1}[m.group(2)])
+        return f"{label}: {tokens} tokens is too small; the smallest is 1024." if tokens < 1024 else None
+    if check == "whole":
+        n = _whole(text)
+        lo, hi = s.get("min"), s.get("max")
+        if n is None or (isinstance(lo, int) and n < lo) or (isinstance(hi, int) and n > hi):
+            span = f" from {lo} to {hi}" if isinstance(lo, int) and isinstance(hi, int) else ""
+            return f"{label}: \"{text}\" is not a whole number{span}."
+        return None
+    if check in ("number", "above_zero"):
+        try:
+            n = float(text)
+        except ValueError:
+            n = math.nan
+        if not math.isfinite(n):
+            return f"{label}: \"{text}\" is not a number. Write it like 12 or 24.5."
+        return f"{label}: use a number above 0." if check == "above_zero" and n <= 0 else None
+    if check == "name_value":
+        for word in text.split():
+            name, sep, val = word.partition("=")
+            if not sep or not name or not val:
+                return f"{label}: \"{word}\" is not written as name=value."
+        return None
+    if check == "no_spaces":
+        return f"{label}: \"{text}\" must be one word, without spaces." if len(text.split()) > 1 else None
+    return None
+
+
+def problems(opts: dict, values: dict) -> list[str]:
+    """What the server would refuse about these values, as plain sentences, before anything is started: a value that
+    does not pass its setting's 'check', and two settings filled in that cannot go together ('not_with')."""
+    out, by_key, said = [], {s["key"]: s for s in opts["settings"]}, set()
+    filled = lambda key: values.get(key) not in (None, "", False)
+    for s in opts["settings"]:
+        why = value_problem(s, values.get(s["key"]))
+        if why:
+            out.append(why)
+        for other in s.get("not_with", []):
+            pair = frozenset((s["key"], other))
+            if other in by_key and filled(s["key"]) and filled(other) and pair not in said:
+                said.add(pair)
+                out.append(f"\"{s['label']}\" and \"{by_key[other]['label']}\" are both filled in. Use one of them, not both.")
+    return out
 
 
 def address(opts: dict, values: dict) -> str:

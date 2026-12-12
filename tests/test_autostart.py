@@ -101,3 +101,22 @@ def test_snapshot_and_restore_put_back_exactly_what_was_there(tmp_path):
     assert reg.values == {APP_NAME: saved} and "installed" in saved
     w.restore(None)
     assert reg.values == {}
+
+
+def test_the_self_test_has_a_sign_in_entry_of_its_own(tmp_path):
+    reg = FakeRegistry()
+    real = autostart.WindowsAutostart(reg)
+    real.enable(["C:\\Program\\strata-launcher.exe"])
+    was = real.snapshot()
+    own = autostart.for_selftest(tmp_path, platform="win32", registry=reg)
+    assert own.name == autostart.SELFTEST_NAME != autostart.APP_NAME and not own.is_enabled()
+    saved = own.snapshot()
+    own.enable(["x.exe"])
+    assert own.is_enabled() and real.snapshot() == was       # the person's own value is not touched
+    own.disable()
+    own.restore(saved)
+    assert not own.is_enabled() and real.snapshot() == was and reg.get(autostart.SELFTEST_NAME) is None
+    linux = autostart.for_selftest(tmp_path, platform="linux")
+    assert tmp_path in linux.path.parents and not linux.is_enabled()
+    linux.enable(["/somewhere/strata-launcher"])
+    assert linux.is_enabled() and linux.path.is_file()

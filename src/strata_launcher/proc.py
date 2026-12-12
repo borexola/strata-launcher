@@ -17,6 +17,7 @@ import sys
 import tempfile
 import threading
 import time
+from pathlib import Path
 
 KEY = re.compile(r"sk-strata-[A-Za-z0-9_\-]+")
 KEY_FLAG = re.compile(r"(--api-key[= ])\S+")             # a key typed into a command line (not --api-key-file)
@@ -96,14 +97,43 @@ def clean_frozen_environment() -> None:
         os.environ.pop("LD_LIBRARY_PATH", None)
 
 
+BATCH_ENDINGS = (".cmd", ".bat")
+CMD_SPECIAL = "&|<>^"                                      # what cmd.exe reads as part of its own language outside quotes
+
+
+def batch_problem(cmd: list, windows: bool | None = None) -> str | None:
+    """Windows runs a .cmd or .bat file (Strata's command is one there) through cmd.exe, and cmd.exe reads the line
+    by its own rules: outside quotes & | < > ^ end or change the command, so the rest of a path such as
+    D:\\R&D\\model would be run as a command of its own; %NAME% is replaced by a variable, quoted or not; and a quote
+    inside a word cannot be passed on at all. Python puts a word in quotes only when it holds a space. Returns one
+    plain sentence when a word of this command would not arrive as written, else None. Nothing is changed about a
+    command that is fine, so every start that worked before runs exactly as it did."""
+    windows = (os.name == "nt") if windows is None else windows
+    if not windows or not cmd or not str(cmd[0]).lower().endswith(BATCH_ENDINGS):
+        return None
+    for word in (str(w) for w in cmd):
+        quoted = not word or any(c in word for c in " \t")
+        bad = next((c for c in word if c in "\"%\r\n" or (c in CMD_SPECIAL and not quoted)), None)
+        if bad:
+            what = {"\"": "a quote mark", "%": "a percent sign", "\r": "a line break", "\n": "a line break"}.get(bad, f"the character {bad}")
+            return (f"\"{word}\" holds {what}. {Path(str(cmd[0])).name} is a Windows command file, and Windows would not pass that on as "
+                    "written: it reads the character as part of the command. Use a name or folder without & | < > ^ % and quote marks.")
+    return None
+
+
 def popen(cmd: list[str], **kwargs) -> subprocess.Popen:
     """subprocess.Popen for every program the launcher starts.
+
+    A command that Windows would not pass on as written is not run (batch_problem): OSError with the reason.
 
     Windows, packaged program only: the packaged program tells Windows to look for DLLs in its own folder first, and
     a program started from it would inherit that. So for the moment of the start the setting is taken away, and the
     started program (Strata, with its own Python) finds its own DLLs.
     """
     kwargs.setdefault("creationflags", no_window_flags())
+    why = batch_problem(cmd)
+    if why:
+        raise OSError(why)
     if not (getattr(sys, "frozen", False) and sys.platform.startswith("win")):
         return subprocess.Popen(cmd, **kwargs)
     import ctypes

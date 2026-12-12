@@ -273,6 +273,7 @@ class SystemProbe:
             return s
         try:
             p = psutil.Process(pid)
+            s["server_started"] = server_started(p)
             mem = p.memory_info()
             if sys.platform.startswith("linux"):
                 for line in open(f"/proc/{pid}/status", encoding="ascii", errors="replace"):
@@ -341,6 +342,19 @@ def engine_port(p) -> int | None:
     except (psutil.Error, AttributeError):
         pass
     return None
+
+
+def server_started(p) -> float | None:
+    """When the server that runs this engine started: the nearest of its two parents that has --config on its command
+    line (Basalt's server, which reads its config file at that moment), else the engine itself."""
+    try:
+        parent = p.parent()
+        for candidate in (parent, parent.parent() if parent else None):
+            if candidate is not None and "--config" in candidate.cmdline():
+                return candidate.create_time()
+        return p.create_time()
+    except (psutil.Error, AttributeError):
+        return None
 
 
 def _is_engine(p) -> bool:

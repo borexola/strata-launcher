@@ -191,7 +191,9 @@ def test_hardware_rows_keep_their_order_whatever_arrives_first(window):
     window.refresh_hardware(base, [card_a, card_b])
     box = window.hw_card.box
     titles = [box.itemAt(i).widget().title.text() for i in range(box.count()) if isinstance(box.itemAt(i).widget(), Meter)]
-    assert titles == ["Card A memory", "Card A load", "Card B memory", "Card B load", "Processor load", "RAM in use", "Swap in use"]
+    # two cards: each line carries its card's number, also the one that was alone at first (two cards of one make would read the same)
+    assert titles == ["Card 0 · Card A memory", "Card 0 · Card A load", "Card 1 · Card B memory", "Card 1 · Card B load",
+                      "Processor load", "RAM in use", "Swap in use"]
 
 
 def test_an_update_shows_on_the_app_tab(window):
@@ -241,6 +243,25 @@ def test_the_self_test_passes(fake_env):
     assert p.returncode == 0
     report = (fake_env["cfg_dir"] / "logs" / "selftest.txt").read_text(encoding="utf-8")
     assert "before |" in report and "after the window closed" in report
+
+
+@pytest.mark.skipif(os.name == "nt" or os.environ.get("SKIP_SELFTEST") == "1", reason="the entry is a file on Linux; Windows: tests/test_autostart.py")
+def test_the_self_test_leaves_the_real_sign_in_entry_alone(fake_env, tmp_path):
+    """The self-test switches "open when I sign in" on and off. It used to do that on the person's real entry and put it
+    back; a self-test that was ended half-way would have left it changed. Now it uses an entry of its own."""
+    write_config(fake_env, nvidia_smi=fake_env["nvidia_smi"])
+    home = tmp_path / "somebodys-home"
+    entry = home / ".config" / "autostart" / "strata-launcher.desktop"
+    entry.parent.mkdir(parents=True)
+    entry.write_text("[Desktop Entry]\nName=the person's own entry\n", encoding="utf-8")
+    before = (entry.read_bytes(), entry.stat().st_mtime_ns)
+    env = dict(os.environ, PYTHONPATH=str(ROOT / "src"), QT_QPA_PLATFORM="offscreen", HOME=str(home))
+    for name in ("XDG_CONFIG_HOME", "XDG_DATA_HOME"):        # nothing but the home says where the entry is, as on a person's PC
+        env.pop(name, None)
+    p = subprocess.run([sys.executable, "-m", "strata_launcher", "--selftest", "--selftest-seconds", "2"], env=env, capture_output=True, text=True, timeout=120)
+    assert "selftest: PASS" in p.stdout and "changed: True, restored: True" in p.stdout, p.stdout + p.stderr
+    assert (entry.read_bytes(), entry.stat().st_mtime_ns) == before            # not rewritten, not even with the same text
+    assert sorted(f.name for f in entry.parent.iterdir()) == ["strata-launcher.desktop"]
 
 
 def test_the_self_test_refuses_anything_but_the_stand_in(fake_env, tmp_path):

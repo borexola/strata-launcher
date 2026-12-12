@@ -201,6 +201,12 @@ row) were merged into `main` by the owner. The version is now 0.1.1. Nothing els
 from `src/strata_launcher/__init__.py` alone, and the settings file is still version 2. People on 0.0.1 or 0.1.0
 are offered 0.1.1 by the same update check as before.
 
+The README's three pictures were made again from this code with `tools/make_screenshots.py` (dark, 1000 wide,
+at most 1130 high), against the stand-in Strata in a private network. The old ones still showed a setting that is
+gone ("Speed or quality (DeepSeek models)") and had no times in the Log. Each new picture was looked at in full:
+only the stand-in's made-up names and figures, `127.0.0.1`, and the time of day the pictures were made appear. The
+files hold no text chunks or other metadata.
+
 After this is merged and `main`'s checks pass, the tag `v0.1.1` publishes the release.
 
 ### 2026-12-11: the Performance tiles stay in one row (branch `steady-tiles`)

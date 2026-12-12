@@ -194,6 +194,13 @@ is using without asking first.
 
 Newest first. One entry per piece of work: what changed, how it was checked, what was not checked.
 
+### 2026-12-12: the tile test no longer races the window's refresh (branch `fix-tile-test`)
+
+Pull request 8's Windows / Python 3.10 job failed `test_the_tiles_stay_in_one_row_whatever_they_say`: the test
+paused 0.2 s after putting a long word in a tile, the window's once-a-second refresh set the tile back to "Stopped"
+in that pause, and the test then read "Stopped". The app was not at fault. The test now reads the tile back at once.
+Passed five runs in a row on Linux.
+
 ### 2026-12-12: version 0.1.1 (branch `release-0.1.1`)
 
 Pull requests 6 (a time on every Log line, when the last answer ended) and 7 (the Performance tiles stay in one

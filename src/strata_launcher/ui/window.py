@@ -57,6 +57,7 @@ from ..metrics import cards, link_speeds, live_state, memory_picture, model_part
 from ..proc import Busy, Runner, batch_problem, own_scope, popen, redact
 from ..sampler import GpuWatch, Sampler, http_json
 from . import theme
+from .tray import ServerTray
 from .widgets import Card, Dot, Meter, NoWheel, Row, SegmentBar, SpeedChart, Switch, Tile, TileGrid, label
 
 TABS = ("settings", "performance", "log", "setup", "app")
@@ -147,6 +148,8 @@ class MainWindow(QMainWindow):
         self.colours = theme.colours(cfg.get("theme", "system"))
         self.autostart = autostart.get()
         self.no_wheel = NoWheel(self)
+        self._quitting = False
+        self._shutdown_done = False
 
         self.setWindowTitle(APP_NAME)
         icon = paths.asset("icon.png")
@@ -161,6 +164,11 @@ class MainWindow(QMainWindow):
         self.resize(max(640, width), max(520, height))
 
         self._build()
+        self.tray = ServerTray(self)
+        self.tray.open_requested.connect(self.show_from_tray)
+        self.tray.start_requested.connect(self.start_from_tray)
+        self.tray.stop_requested.connect(self.on_stop)
+        self.tray.quit_requested.connect(self.quit_launcher)
         self._connect()
         self.apply_colours()
         self.loading = False
@@ -179,6 +187,7 @@ class MainWindow(QMainWindow):
                                gpu=gpu if gpu is not None else GpuWatch(self.runner, cfg.get("nvidia_smi", "")), log=self.file_log)
         self.push_target()
         self.sampler.start()
+        QApplication.instance().aboutToQuit.connect(self.shutdown)
         self.follow_running()
         self.ask_unit()
         if cfg.get("strata_command"):
@@ -781,8 +790,8 @@ class MainWindow(QMainWindow):
         self.sw_login.setChecked(self.autostart.is_enabled())
         self.sw_minimized.setChecked(bool(self.cfg.get("start_minimized")))
         self.sw_server.setChecked(bool(self.cfg.get("start_server_at_login")))
-        card1.add_row("Open the launcher when I sign in", "Off unless you turn it on. It only opens this window.", self.sw_login)
-        self.row_minimized = card1.add_row("Open it minimized", "The window starts in the taskbar instead of on the screen.", self.sw_minimized)
+        card1.add_row("Open the launcher when I sign in", "Off unless you turn it on. It opens the launcher.", self.sw_login)
+        self.row_minimized = card1.add_row("Open it minimized", "Starts in the system tray, or the taskbar if no tray is available.", self.sw_minimized)
         self.row_server = card1.add_row("Also start the server", "Loads the model as soon as the launcher opens at sign-in. This takes memory right away.", self.sw_server)
 
         card2 = Card("Updates")
@@ -1428,8 +1437,33 @@ class MainWindow(QMainWindow):
     def changeEvent(self, event):
         """Back at the launcher from another program (a terminal, an editor): the Setup tab looks at the files again."""
         super().changeEvent(event)
+        if event.type() == QEvent.WindowStateChange and self.isMinimized() and hasattr(self, "tray"):
+            QTimer.singleShot(0, self.hide_if_minimized)       # showMinimized finishes showing before we hide it
         if event.type() == QEvent.ActivationChange and self.isActiveWindow() and hasattr(self, "sampler"):
             self.on_tab(self.tabs.currentIndex())
+
+    def hide_if_minimized(self):
+        if self.isMinimized():
+            self.minimize_to_tray()
+
+    def minimize_to_tray(self) -> bool:
+        if not self._quitting and self.tray.available():
+            self.save_window_state()
+            self.hide()
+            return True
+        return False
+
+    def show_from_tray(self):
+        self.showMaximized()
+        self.raise_()
+        self.activateWindow()
+
+    def start_from_tray(self):
+        if not self.tray.start_action.isEnabled():
+            return
+        self.on_start()
+        if self.busy is None:                                # setup/validation needs attention in the window
+            self.show_from_tray()
 
     def ask_unit(self, by_hand: bool = False):
         """While Basalt is started by a systemd service, that service's own file says which folder, config, key file and
@@ -1832,6 +1866,14 @@ class MainWindow(QMainWindow):
         self.btn_plan.setEnabled(not busy)
         self.btn_strata_update.setEnabled(not busy)
         self.btn_strata_check.setEnabled(not busy and bool(self.cfg.get("strata_command")))
+        state = live_state(self.sample)
+        serving = state["kind"] in ("idle", "busy")
+        text = self.busy or ("Serving" if serving else {
+            "stopped": "Stopped", "loading": "Starting or stopping", "unloaded": "Model not loaded",
+        }[state["kind"]])
+        self.tray.update_status(serving, f"{self.server_name(self.held())} — {text}",
+                                not busy and ours and not self.running and not left,
+                                self.btn_stop.isEnabled(), busy)
 
     def on_save(self, *_) -> bool:
         """Saves the launcher's settings and, while Basalt is chosen, writes the changed Basalt settings into Basalt's
@@ -1911,6 +1953,8 @@ class MainWindow(QMainWindow):
             self.load_info()                                 # the version line on the Setup tab
         if not self.isActiveWindow():
             QApplication.alert(self)
+        if not ok and self.isHidden():
+            self.show_from_tray()
 
     def reset_once(self):
         """After a start that worked: the switches that are for one start only ("once", such as "Make a new API key")
@@ -2036,6 +2080,8 @@ class MainWindow(QMainWindow):
 
     def on_ask(self, plan: dict):
         """A start would download something: nothing is downloaded without a yes."""
+        if self.isHidden():
+            self.show_from_tray()
         text = (f"Starting {plan['title'] or 'this model'} needs a download of about {plan['download_gb']:.1f} GB.\n\n"
                 f"{plan['text']}\n\nDownload it now?")
         if QMessageBox.question(self, APP_NAME, text, QMessageBox.Yes | QMessageBox.No, QMessageBox.No) == QMessageBox.Yes:
@@ -2413,7 +2459,29 @@ class MainWindow(QMainWindow):
 
     # ------------------------------------------------------------------ closing
     def closeEvent(self, event):
+        if self.minimize_to_tray():
+            event.ignore()
+            return
+        self.shutdown()
+        super().closeEvent(event)
+
+    def quit_launcher(self):
+        if self.busy is not None:
+            return
+        self._quitting = True
+        self.close()
+        QApplication.instance().quit()
+
+    def shutdown(self):
+        """Real exit only: hiding the window must keep its sampler and tray alive."""
+        if self._shutdown_done:
+            return
+        self._shutdown_done = self._quitting = True
+        self.tray.hide()
         self.sampler.stop()
+        self.save_window_state()
+
+    def save_window_state(self):
         if not self.isMaximized() and not self.isMinimized():
             self.cfg["window"] = {"width": self.width(), "height": self.height()}
         self.cfg["log"] = {"details": self.chk_details.isChecked(), "live": self.chk_live.isChecked(), "follow": self.chk_follow.isChecked()}
@@ -2424,4 +2492,3 @@ class MainWindow(QMainWindow):
                 config.save(saved)
         except OSError:
             pass
-        super().closeEvent(event)

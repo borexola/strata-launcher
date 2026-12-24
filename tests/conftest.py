@@ -44,6 +44,8 @@ def pytest_sessionfinish(session, exitstatus):
     if app is None:
         return
     for w in app.topLevelWidgets():
+        if hasattr(w, "shutdown"):
+            w.shutdown()
         w.close()
         w.deleteLater()
     end = time.time() + 5
@@ -76,6 +78,8 @@ def no_window_left_behind():
     if app is None or not app.topLevelWidgets():
         return
     for w in app.topLevelWidgets():
+        if hasattr(w, "shutdown"):
+            w.shutdown()
         w.close()
     end = time.time() + 5                                    # a window's helper threads end by themselves once it is closed
     while time.time() < end and any(t.name in WINDOW_THREADS for t in threading.enumerate()):

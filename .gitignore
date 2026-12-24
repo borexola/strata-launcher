@@ -12,3 +12,8 @@ dist/
 *.wixobj
 /out/
 /.dev-settings/
+*.local.md
+local.env
+/artifacts/
+/bin/
+/obj/

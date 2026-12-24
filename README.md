@@ -31,6 +31,10 @@ For Strata and for Basalt alike:
 - **Log**: the server's messages in plain words and in colour. API keys are never shown.
 - **Setup**: which server the window looks after, where it is, what it starts, and the exact command Start runs.
 - **App**: open at sign-in (off by default), update check, light or dark colours.
+- **System tray:** green while serving, blue while stopped or loading. Right-click for **Start**, **Stop**,
+  **Open launcher** and **Quit launcher**. Double-click opens the window maximized.
+  Minimize and Close hide it in the tray; status readings continue. **Quit launcher** exits the launcher and leaves
+  the server running. Without a system tray, Minimize and Close keep their normal window behavior.
 - The window always says which of the two servers answers on the port, and never starts one while the other holds it.
 
 For one of them only:
@@ -180,7 +184,8 @@ server: you can add, change or hide settings in your own `options.json`. See [do
   only while Strata runs.
 - The plain sentences in the Log follow the wording of Strata engine 0.1.x. Other lines still show under
   **Engine details**.
-- **Stop** runs `strata launch --stop` (for Basalt: see above). One window per person. No tray icon.
+- **Stop** runs `strata launch --stop` (for Basalt: see above). One launcher per person and settings folder.
+  Some Linux tray hosts open the menu on a click instead of forwarding double-clicks; **Open launcher** also maximizes.
 - Basalt was tested end to end against a stand-in on Linux. With the real Basalt only reading its status and its
   files was tried, not Save, Start or Stop.
 - On Windows, Basalt started and stopped by a command was tested against the stand-in, by this project's automatic

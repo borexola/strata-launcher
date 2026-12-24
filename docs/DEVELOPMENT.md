@@ -33,6 +33,13 @@ to answer requests, and a stand-in `nvidia-smi`. For Basalt, [`tools/fake_basalt
 `basalt` program that serves like Basalt, and a stand-in `systemctl --user`. The tests point the launcher at that
 one with `STRATA_LAUNCHER_SYSTEMCTL`, so they never ask the real systemd.
 
+`tests/test_tray.py` exercises the real menu actions, close/minimize/restore events, hidden polling, status colours,
+and quitting without stopping a server, against both stand-ins. It simulates tray availability for headless CI.
+For a native desktop smoke check, run `python tools/tray_smoke.py NEW_OUTPUT_FOLDER`. It clicks the Qt menu,
+checks the double-click activation handler, saves window/menu screenshots, and counts leftover helper processes.
+On Linux use `QT_QPA_PLATFORM=xcb` for this scripted menu check: Wayland requires a real user-input serial to open a
+popup, while its desktop tray normally renders the exported menu itself. The smoke test requires a real tray host.
+
 | Path | What it is |
 | --- | --- |
 | `src/strata_launcher/command.py` | Builds the `strata launch` command from the settings. |

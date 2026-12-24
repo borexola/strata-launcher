@@ -128,9 +128,7 @@ def create(argv=None, single=True, **window_args):
             conn = server.nextPendingConnection()
             if conn:
                 conn.close()
-            win.showNormal()
-            win.raise_()
-            win.activateWindow()
+            win.show_from_tray()
         server.newConnection.connect(bring_up)
     return app, win
 
@@ -162,7 +160,8 @@ def run(argv=None) -> int:
     if "--tab" in argv[:-1] and argv[argv.index("--tab") + 1] in TABS:
         win.tabs.setCurrentIndex(TABS.index(argv[argv.index("--tab") + 1]))
     if at_login and win.cfg.get("start_minimized"):
-        win.showMinimized()
+        if not win.minimize_to_tray():
+            win.showMinimized()
     else:
         win.show()
     if not win.cfg.get("strata_command") and not at_login and win.cfg.get("server") != "basalt":
